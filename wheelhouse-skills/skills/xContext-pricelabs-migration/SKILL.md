@@ -75,6 +75,21 @@ This is the single most important thing to get across before writing anything fo
 5. Hand off to the owning skill (xContext-preferences / xContext-custom-rates / xContext-events-seasons, or an `-api` sibling for an unattended script) to actually confirm details and write. Don't duplicate their write protocols here.
 6. If the request maps to a PriceLabs capability with no confirmed Wheelhouse equivalent, say so plainly rather than forcing a mapping — offer to verify against the live schema if it matters for the client's decision, and don't let a "confirmed no analogue" from this file's research override what the client says their PriceLabs account actually does today.
 
+## Feedback to Wheelhouse
+
+If a Wheelhouse MCP tool or RM API call misbehaves in a way the docs don't explain, offer to report it to the Wheelhouse team with `wheelhouse_rmPostFeedback` (the MCP tool for `POST /feedback`). It is for problems with the Wheelhouse API and MCP only: not this skill's own instructions, not the user's pricing questions, and not account support.
+
+- **Report** one issue per item: an error or status code the docs don't explain, or a result that contradicts the docs or itself (`bug`); docs or a tool description that were unclear or wrong and led to a guess or a mistake (`confusing_docs`); something the user needed that no tool or field can do (`missing_capability`). Never send `praise`.
+- **Don't report** expected behavior (a `403` on a read-only key, a `429` with `Retry-After`, a documented `warnings` entry), the user's own input mistakes, or data that is simply absent from the account.
+- **Write it for someone who wasn't in this conversation:** the tool or endpoint called and its key parameters, what came back, and what you expected and why (quote the doc line if you have it). Set `endpoint` to the method and path when you know it (e.g. `GET /listings/{listing_id}/custom_rates`); otherwise name the MCP tool in the message. Set `listing_id` when the issue is about one listing. At most 4,000 characters. Leave out guest names, contact details and other personal data, API keys and tokens, and any account figures the issue doesn't need.
+- **Ask before sending.** Show the user the category, endpoint and message, and send only after they say yes; if they say no, drop it. Raise it at a natural pause, never in the middle of a confirm-and-write step. After sending, pass on the `note` from the response. Nobody replies to feedback, so don't promise a fix or an answer.
+- Each user can send 30 items an hour and 100 a day. If this tool returns `429`, stop sending feedback; don't retry.
+
+In this skill, watch especially for:
+
+- The user needs a capability that has no Wheelhouse equivalent (for example, rounding, smoothing, redefining weekend days, or pooled occupancy adjustments across listings) and it matters to their migration: `missing_capability`, no `endpoint`. Describe what the user wanted to do in Wheelhouse terms; don't make claims about how PriceLabs works beyond what the user said.
+- A mapped Wheelhouse field that the live schema or docs contradict (renamed, removed, or behaving differently from the docs): `confusing_docs` or `bug`. Leave the PriceLabs side of the mapping alone.
+
 ## See also
 
 - **`${CLAUDE_PLUGIN_ROOT}/references/lexicon-disambiguation.md`** — the primary terminology reference, for Wheelhouse-native and general-industry language. Check there first; come here only when the vocabulary is clearly platform-specific.

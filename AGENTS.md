@@ -37,6 +37,7 @@ Instructions for anyone (human or AI agent) **working on this repository**. They
 - **Tool names:** use full MCP tool names (`wheelhouse_rmGetReservations`, not `GetReservations`).
 - **Write safety, MCP skills:** fetch current state first, show the client exactly what will change (and any existing values it replaces, splits or removes), and write only after explicit confirmation. Preference rule arrays are fully replaced on write, so always fetch, merge, then write.
 - **Write safety, direct-API (`-api`) skills:** dry-run by default and print the exact request body and diff. Write only with an explicit `--apply` flag that the customer sets after reviewing the diff.
+- **Feedback to Wheelhouse:** every `wheelhouse-skills` skill ends (before "See also", if it has one) with a "Feedback to Wheelhouse" section that offers `wheelhouse_rmPostFeedback` (`POST /feedback`) when a Wheelhouse API or MCP call misbehaves. Copy the section from an existing skill of the same kind (MCP skill, or `-api` script skill) into every new skill, and add an "In this skill, watch especially for" list when the skill writes data. Settled rules (John, 2026-12-01): API and MCP issues only (not the skills' own instructions); show the user the draft and send only on a yes (`-api` scripts print a draft and never send on their own); never send `praise`.
 - **API facts to get right** (common past mistakes; check the docs for current values):
   - Rate limit and `Retry-After` handling
   - Reservation statuses: only `Accepted` is a booking

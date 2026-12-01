@@ -143,7 +143,7 @@ If the script's change touches a `seasonal`/`event`-type rule or the `custom_dat
 ## Script structure (recommended shape)
 
 ```
-usage: preferences_update.py [--apply] [--listing LISTING_ID] [--channel CHANNEL] [--config path/to/change.json]
+usage: preferences_update.py [--apply] [--send-feedback DRAFT.json] [--listing LISTING_ID] [--channel CHANNEL] [--config path/to/change.json]
 ```
 
 - `--config` (or equivalent) describes the intended change declaratively — which listing(s), which setting(s), which rule(s) to add/modify/remove — rather than hardcoding the change in the script body. This keeps the dry-run diff meaningful across repeated runs and makes the change auditable/reviewable before `--apply` as a file, not just console output.
@@ -155,6 +155,23 @@ usage: preferences_update.py [--apply] [--listing LISTING_ID] [--channel CHANNEL
 ## Running from a scheduled/unattended task
 
 If this script is wired into a scheduled task and depends on a mounted local directory (a `--config` file, an API-key file, an output/log location), the mount does not carry over between scheduled runs — each fresh run needs to re-mount that directory as its first step via `request_cowork_directory` before touching anything in it. Because this skill is write-capable: **if the mount step fails or the expected file isn't found, the script must stop and report that plainly rather than proceed** — a failed mount is not a safe condition to guess past when the run is about to make real writes to Wheelhouse. Never let a missing `--config` silently fall through to some default "change nothing" behavior that looks like success; fail loudly.
+
+## Feedback to Wheelhouse
+
+If a Wheelhouse RM API call misbehaves in a way the docs don't explain, offer to report it to the Wheelhouse team with `wheelhouse_rmPostFeedback` (the MCP tool for `POST /feedback`). It is for problems with the Wheelhouse API and MCP only: not this skill's own instructions, not the user's pricing questions, and not account support.
+
+- **Report** one issue per item: an error or status code the docs don't explain, or a result that contradicts the docs or itself (`bug`); docs or a tool description that were unclear or wrong and led to a guess or a mistake (`confusing_docs`); something the user needed that no tool or field can do (`missing_capability`). Never send `praise`.
+- **Don't report** expected behavior (a `403` on a read-only key, a `429` with `Retry-After`, a documented `warnings` entry), the user's own input mistakes, or data that is simply absent from the account.
+- **Write it for someone who wasn't in this conversation:** the tool or endpoint called and its key parameters, what came back, and what you expected and why (quote the doc line if you have it). Set `endpoint` to the method and path when you know it (e.g. `GET /listings/{listing_id}/custom_rates`); otherwise name the MCP tool in the message. Set `listing_id` when the issue is about one listing. At most 4,000 characters. Leave out guest names, contact details and other personal data, API keys and tokens, and any account figures the issue doesn't need.
+- **Scripts never send feedback on their own.** When a call fails or returns something the docs don't explain, the script stops as described above and also prints a `FEEDBACK DRAFT` block (`category`, `endpoint`, `listing_id`, `message`) built from the request and response, with the API key and any personal data left out. Feedback goes to Wheelhouse only after the user has read the draft and said yes: in a chat session with the Wheelhouse MCP connected, send it with `wheelhouse_rmPostFeedback`; otherwise the script's `--send-feedback <draft.json>` mode posts it to `POST /feedback` (same base URL and `X-Integration-Api-Key` header, key read from the key file; read-only keys are accepted). An unattended run only saves the draft next to its log for the user to review.
+- After sending, pass on the `note` from the response. Nobody replies to feedback, so don't promise a fix or an answer. Each user can send 30 items an hour and 100 a day; on a `429` from `/feedback`, stop sending feedback and don't retry.
+
+In this skill, watch especially for:
+
+- A write that returns success, but the re-fetch shows a field the script didn't intend to change was cleared or reset: `bug`, endpoint `PUT /preferences/{listing_id}` (or `PUT /preferences` for batch). Include which fields changed and their before/after values.
+- A setting missing after a write with an empty `warnings` array, on a channel whose `supported_settings` says it is supported: `bug`.
+- A `207`/`424` batch response without the per-listing detail the docs describe, or rate-limit headers missing or inconsistent with the docs: `bug`.
+- A rule shape the schema accepts but the write rejects (or the reverse): `confusing_docs`.
 
 ## See also
 

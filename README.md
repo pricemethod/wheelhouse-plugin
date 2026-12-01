@@ -117,6 +117,10 @@ MCP clients authenticate with **OAuth**. Sign in with your Wheelhouse account â€
 
 The `-api` write skills use a local API key **file** on disk instead of OAuth for unattended/scripted runs. Follow each skill's own setup; never paste the key into the conversation. The `-API` write skills are dry-run by default â€” they only write with an explicit `--apply` flag after you review the printed diff.
 
+## Feedback to Wheelhouse
+
+If a Wheelhouse API or MCP call fails, returns a wrong result, or the docs turn out to be unclear, the skills offer to send a short report to the Wheelhouse team through the API's feedback endpoint. You see the exact message first, and nothing is sent unless you say yes. Reports leave out guest details and API keys. Nobody replies to them, so for help with your account, contact Wheelhouse support.
+
 ## Links
 
 - Install: https://docs.usewheelhouse.com/rm/wheelhouse-plugin

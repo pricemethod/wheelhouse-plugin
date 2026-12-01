@@ -70,6 +70,23 @@ Offer an expiring rate (`expires_at`, ISO date-time) for anything speculative �
 6. Offer to log a note (`wheelhouse_rmPostNote`) capturing the reasoning — especially valuable for a client-requested change or a speculative event rate flagged for future review.
 7. For post-hoc verification of whether a custom rate led to bookings, hand off to the `MCP-custom-rate-attribution` skill rather than re-deriving that analysis here.
 
+## Feedback to Wheelhouse
+
+If a Wheelhouse MCP tool or RM API call misbehaves in a way the docs don't explain, offer to report it to the Wheelhouse team with `wheelhouse_rmPostFeedback` (the MCP tool for `POST /feedback`). It is for problems with the Wheelhouse API and MCP only: not this skill's own instructions, not the user's pricing questions, and not account support.
+
+- **Report** one issue per item: an error or status code the docs don't explain, or a result that contradicts the docs or itself (`bug`); docs or a tool description that were unclear or wrong and led to a guess or a mistake (`confusing_docs`); something the user needed that no tool or field can do (`missing_capability`). Never send `praise`.
+- **Don't report** expected behavior (a `403` on a read-only key, a `429` with `Retry-After`, a documented `warnings` entry), the user's own input mistakes, or data that is simply absent from the account.
+- **Write it for someone who wasn't in this conversation:** the tool or endpoint called and its key parameters, what came back, and what you expected and why (quote the doc line if you have it). Set `endpoint` to the method and path when you know it (e.g. `GET /listings/{listing_id}/custom_rates`); otherwise name the MCP tool in the message. Set `listing_id` when the issue is about one listing. At most 4,000 characters. Leave out guest names, contact details and other personal data, API keys and tokens, and any account figures the issue doesn't need.
+- **Ask before sending.** Show the user the category, endpoint and message, and send only after they say yes; if they say no, drop it. Raise it at a natural pause, never in the middle of a confirm-and-write step. After sending, pass on the `note` from the response. Nobody replies to feedback, so don't promise a fix or an answer.
+- Each user can send 30 items an hour and 100 a day. If this tool returns `429`, stop sending feedback; don't retry.
+
+In this skill, watch especially for:
+
+- An overlapping write or a delete that shortens, splits or removes existing periods differently from what the docs describe (compare `wheelhouse_rmGetCustomRates` before and after): `bug`, endpoint `PUT` or `DELETE /listings/{listing_id}/custom_rates`.
+- A `207`/`424` bulk response that doesn't say which date ranges succeeded and which failed: `bug`, endpoint `PUT /listings/{listing_id}/bulk_custom_rates`.
+- A rate written successfully that doesn't appear in `wheelhouse_rmGetCustomRates` or in the preferences changelog: `bug`.
+- A custom-rate request the API can't express (for example, a minimum-stay or check-in override for specific dates): `missing_capability`, but first check whether a `custom`-type preference rule covers it (see xContext-preferences).
+
 ## See also
 
 - **xContext-preferences** — for changing what the engine recommends going forward, rather than overriding it for specific dates.
