@@ -91,7 +91,7 @@ Base URL, auth header, rate-limit headers, and `Retry-After` handling are identi
 ## Script structure (recommended shape)
 
 ```
-usage: events_seasons_update.py [--apply] [--listing LISTING_ID] [--channel CHANNEL] [--config path/to/change.json]
+usage: events_seasons_update.py [--apply] [--send-feedback DRAFT.json] [--listing LISTING_ID] [--channel CHANNEL] [--config path/to/change.json]
 ```
 
 - `--config` should describe the change declaratively: which listing(s), the target `custom_date_ranges` entry (matched by current `id` or by name+dates if creating new), what's changing (name/dates/yearly vs. just a referencing rule's value), and — for a definition change — an explicit list of which referencing rules the client wants migrated. The portfolio-wide same-id mode (above) must be a separate, explicit opt-in field, never the default.
@@ -102,6 +102,22 @@ usage: events_seasons_update.py [--apply] [--listing LISTING_ID] [--channel CHAN
 ## Running from a scheduled/unattended task
 
 Same requirement as every scheduled skill in this plugin: re-mount any dependent local directory (`--config`, API-key file, log location) via `request_cowork_directory` as the first step of every scheduled firing — a prior run's mount does not carry over. Because this skill's writes can change identifiers shared across listings, treat a failed mount as a hard stop, never a silent skip.
+
+## Feedback to Wheelhouse
+
+If a Wheelhouse RM API call misbehaves in a way the docs don't explain, offer to report it to the Wheelhouse team with `wheelhouse_rmPostFeedback` (the MCP tool for `POST /feedback`). It is for problems with the Wheelhouse API and MCP only: not this skill's own instructions, not the user's pricing questions, and not account support.
+
+- **Report** one issue per item: an error or status code the docs don't explain, or a result that contradicts the docs or itself (`bug`); docs or a tool description that were unclear or wrong and led to a guess or a mistake (`confusing_docs`); something the user needed that no tool or field can do (`missing_capability`). Never send `praise`.
+- **Don't report** expected behavior (a `403` on a read-only key, a `429` with `Retry-After`, a documented `warnings` entry), the user's own input mistakes, or data that is simply absent from the account.
+- **Write it for someone who wasn't in this conversation:** the tool or endpoint called and its key parameters, what came back, and what you expected and why (quote the doc line if you have it). Set `endpoint` to the method and path when you know it (e.g. `GET /listings/{listing_id}/custom_rates`); otherwise name the MCP tool in the message. Set `listing_id` when the issue is about one listing. At most 4,000 characters. Leave out guest names, contact details and other personal data, API keys and tokens, and any account figures the issue doesn't need.
+- **Scripts never send feedback on their own.** When a call fails or returns something the docs don't explain, the script stops as described above and also prints a `FEEDBACK DRAFT` block (`category`, `endpoint`, `listing_id`, `message`) built from the request and response, with the API key and any personal data left out. Feedback goes to Wheelhouse only after the user has read the draft and said yes: in a chat session with the Wheelhouse MCP connected, send it with `wheelhouse_rmPostFeedback`; otherwise the script's `--send-feedback <draft.json>` mode posts it to `POST /feedback` (same base URL and `X-Integration-Api-Key` header, key read from the key file; read-only keys are accepted). An unattended run only saves the draft next to its log for the user to review.
+- After sending, pass on the `note` from the response. Nobody replies to feedback, so don't promise a fix or an answer. Each user can send 30 items an hour and 100 a day; on a `429` from `/feedback`, stop sending feedback and don't retry.
+
+In this skill, watch especially for:
+
+- A `PUT` that omits a `custom_date_ranges` `id` but returns no server-assigned id in the response, or a different id on the next read: `bug`, endpoint `PUT /preferences/{listing_id}`.
+- A `seasonal`/`event` rule rejected, or silently dropped, even though its `id` matches an entry in the same listing's `custom_date_ranges`: `bug`.
+- The script needs to redate an Event/Season for every listing sharing its id, and the docs don't say what resubmitting an existing id with new dates does: `confusing_docs`. Send this only when the user actually needs that path.
 
 ## See also
 

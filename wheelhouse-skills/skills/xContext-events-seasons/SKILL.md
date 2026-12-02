@@ -95,6 +95,22 @@ Before creating a new Season/Event entry, check whether an existing one already 
 7. Check the response `warnings` array and surface any non-empty result.
 8. Log what changed, including old and new `id` values for a definition change — this is the one write type in this plugin where the *id itself* is part of what changed, and a client revisiting this later needs that trail.
 
+## Feedback to Wheelhouse
+
+If a Wheelhouse MCP tool or RM API call misbehaves in a way the docs don't explain, offer to report it to the Wheelhouse team with `wheelhouse_rmPostFeedback` (the MCP tool for `POST /feedback`). It is for problems with the Wheelhouse API and MCP only: not this skill's own instructions, not the user's pricing questions, and not account support.
+
+- **Report** one issue per item: an error or status code the docs don't explain, or a result that contradicts the docs or itself (`bug`); docs or a tool description that were unclear or wrong and led to a guess or a mistake (`confusing_docs`); something the user needed that no tool or field can do (`missing_capability`). Never send `praise`.
+- **Don't report** expected behavior (a `403` on a read-only key, a `429` with `Retry-After`, a documented `warnings` entry), the user's own input mistakes, or data that is simply absent from the account.
+- **Write it for someone who wasn't in this conversation:** the tool or endpoint called and its key parameters, what came back, and what you expected and why (quote the doc line if you have it). Set `endpoint` to the method and path when you know it (e.g. `GET /listings/{listing_id}/custom_rates`); otherwise name the MCP tool in the message. Set `listing_id` when the issue is about one listing. At most 4,000 characters. Leave out guest names, contact details and other personal data, API keys and tokens, and any account figures the issue doesn't need.
+- **Ask before sending.** Show the user the category, endpoint and message, and send only after they say yes; if they say no, drop it. Raise it at a natural pause, never in the middle of a confirm-and-write step. After sending, pass on the `note` from the response. Nobody replies to feedback, so don't promise a fix or an answer.
+- Each user can send 30 items an hour and 100 a day. If this tool returns `429`, stop sending feedback; don't retry.
+
+In this skill, watch especially for:
+
+- A `PUT` that omits a `custom_date_ranges` `id` but returns no server-assigned id in the response, or a different id on the next read: `bug`, endpoint `PUT /preferences/{listing_id}`.
+- A `seasonal`/`event` rule rejected, or silently dropped, even though its `id` matches an entry in the same listing's `custom_date_ranges`: `bug`.
+- The user needs to redate or rename an Event/Season for every listing sharing its id, and the docs don't say what resubmitting an existing id with new dates does: `confusing_docs`. Send this only when the user actually needs that path, not on every run.
+
 ## See also
 
 - **xContext-preferences** — full settings table, rule-array shapes, rule hierarchy, and fetch-then-merge mechanics that apply to `custom_date_ranges` exactly like any other rule-array field.

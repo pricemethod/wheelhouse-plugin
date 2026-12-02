@@ -143,6 +143,24 @@ Not every channel (PMS/integration connection — see the lexicon reference for 
 
 Every call needs `listing_id` **and** `channel` together, sourced from a prior `wheelhouse_rmGetListings` call — never accept a bare ID without its channel. Two valid pairings exist: the channel listing ID with its actual `channel` value, or the Wheelhouse ID with `channel: "wheelhouse"` literally. Don't mix the two forms in one call.
 
+## Feedback to Wheelhouse
+
+If a Wheelhouse MCP tool or RM API call misbehaves in a way the docs don't explain, offer to report it to the Wheelhouse team with `wheelhouse_rmPostFeedback` (the MCP tool for `POST /feedback`). It is for problems with the Wheelhouse API and MCP only: not this skill's own instructions, not the user's pricing questions, and not account support.
+
+- **Report** one issue per item: an error or status code the docs don't explain, or a result that contradicts the docs or itself (`bug`); docs or a tool description that were unclear or wrong and led to a guess or a mistake (`confusing_docs`); something the user needed that no tool or field can do (`missing_capability`). Never send `praise`.
+- **Don't report** expected behavior (a `403` on a read-only key, a `429` with `Retry-After`, a documented `warnings` entry), the user's own input mistakes, or data that is simply absent from the account.
+- **Write it for someone who wasn't in this conversation:** the tool or endpoint called and its key parameters, what came back, and what you expected and why (quote the doc line if you have it). Set `endpoint` to the method and path when you know it (e.g. `GET /listings/{listing_id}/custom_rates`); otherwise name the MCP tool in the message. Set `listing_id` when the issue is about one listing. At most 4,000 characters. Leave out guest names, contact details and other personal data, API keys and tokens, and any account figures the issue doesn't need.
+- **Ask before sending.** Show the user the category, endpoint and message, and send only after they say yes; if they say no, drop it. Raise it at a natural pause, never in the middle of a confirm-and-write step. After sending, pass on the `note` from the response. Nobody replies to feedback, so don't promise a fix or an answer.
+- Each user can send 30 items an hour and 100 a day. If this tool returns `429`, stop sending feedback; don't retry.
+
+In this skill, watch especially for:
+
+- A write that returns success, but the re-fetch shows a field you didn't intend to change was cleared or reset (the schema-default precaution above): `bug`, endpoint `PUT /preferences/{listing_id}` (or `PUT /preferences` for batch). Include which fields changed and their before/after values.
+- A setting missing after a write with an empty `warnings` array, on a channel whose `supported_settings` says it is supported: `bug`.
+- `wheelhouse_rmPreviewPreferences` prices that don't match the recommendations after the same preferences were written: `bug`.
+- A rule shape the schema accepts but the write rejects (or the reverse), or a tool description that contradicts the RM API docs: `confusing_docs`.
+- A request no preference field can express (for example, the user wants rounding or a pooled occupancy adjustment across several listings): `missing_capability`, no `endpoint`.
+
 ## See also
 
 - **xContext-events-seasons** — required reading before writing any `seasonal`/`event`-type rule; covers how `custom_date_ranges` IDs are created, shared across listings, and safely updated.

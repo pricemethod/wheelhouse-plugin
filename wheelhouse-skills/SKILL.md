@@ -2,7 +2,7 @@
 name: wheelhouse-skills
 description: Wheelhouse Revenue Management agent skills for the Wheelhouse MCP (mcp.usewheelhouse.com). STLY pacing, overpricing checks, price-change attribution, booking-window diagnosis, live priority leaderboards, occupancy-vs-market charts, market and event demand reports, MLOS strategy, Dynamic Set building, a portfolio map, and confirm-before-write changes to preferences, Events & Seasons and Custom Rates.
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
   author:
     name: Wheelhouse
     email: support@usewheelhouse.com
@@ -62,3 +62,13 @@ Changes to preferences, Events & Seasons or Custom Rates always go through the m
 - Confirm with the user before any call that changes data in Wheelhouse, such as creating a segment.
 - MCP write skills fetch current state, show exactly what will change (including any values replaced, split or removed), and write only after explicit confirmation.
 - `-api` write skills are dry-run by default and write only with an explicit `--apply` flag the user sets after reviewing the printed diff.
+- Feedback to Wheelhouse (below) is sent only after the user has seen the draft and said yes.
+
+## Feedback to Wheelhouse
+
+Every skill has a "Feedback to Wheelhouse" section. When a Wheelhouse MCP tool or RM API call misbehaves in a way the docs don't explain, the skill offers to report it with `wheelhouse_rmPostFeedback` (`POST /feedback`), so the Wheelhouse team can fix the API, the MCP or the docs.
+
+- **Scope:** problems with the Wheelhouse API and MCP only: `bug` (an error or wrong result), `confusing_docs` (unclear or wrong docs or tool descriptions) and `missing_capability` (something the user needed that no tool or field can do). Not the skills' own instructions, not account support, and never `praise`.
+- **Consent:** draft one item per issue, show the user the category, endpoint and message, and send only after they say yes. In `-api` scripts, the script prints a draft and never sends on its own.
+- **Content:** what was called, what came back and what was expected, readable without the conversation. No guest names, contact details or other personal data, no API keys, and no account figures the issue doesn't need.
+- **Limits:** read-only keys can send feedback, and it isn't billed. Each user can send 30 items an hour and 100 a day. Nobody replies, so pass on the response's `note` and don't promise a fix.
