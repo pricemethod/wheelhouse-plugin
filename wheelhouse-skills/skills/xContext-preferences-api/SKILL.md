@@ -48,11 +48,12 @@ Every call needs `listing_id` **and** `channel` together, sourced from a prior `
 | Pricing Engine | Base price | `base_price`, `base_price_adjustment` |
 | Pricing Engine | Seasonality | `seasonality_adjustment` |
 | Pricing Engine | Day of week | `day_of_week` (see "`day_of_week` types") |
-| Pricing Engine | Last minute | `last_minute_discount` |
+| Pricing Engine | Last minute | `last_minute_discount` (incl. `curves`, `smooth`) |
 | Pricing Engine | Far future | `far_future_premium` |
 | Pricing Engine | Gaps & Adjacencies (pricing) | `gap_night` — pricing-only, distinct from the `gap`/`adjacency` rule *types* under Minimum Stays |
-| Model Weights | Demand sensitivity | `demand_sensitivity_rules` |
-| Model Weights | Historical anchoring | `historical_anchoring_rules` |
+| Pricing Engine | Local events (formerly "Demand sensitivity") | `demand_sensitivity_rules` |
+| Model Weights | Historical protections (formerly "Historical anchoring") | `historical_anchoring_rules`, `historical_anchoring_mode`, `historical_anchoring_price_source` (`observed` default / `posted` / `posted_with_fallback`) |
+| Operations | Asking Rate (+Est. Fees) | `fee_adjustments` (`total_fee_percentage`, `auto_update`) — replaced as a whole object |
 | Limits | Maximum prices | `maximum_price_rules_v3` |
 | Limits | Minimum prices | `minimum_price_rules_v3`, `min_min_price` (absolute floor) |
 | Operations | Minimum stays | `minimum_stay_rules_v3`, `min_min_stay` (absolute floor), `min_stays_enabled` |
@@ -84,11 +85,19 @@ Per-type shape a script must build correctly:
 
 `day_of_week_values`/`day_of_week_adjustments` are always length 7; a `null` entry falls through to the next-lower-precedence rule for that day, not zero. **`priority` is read-only everywhere** — never generate or set it; the server assigns it from `type` and ignores any submitted value.
 
+### Dials, curves and smoothing (identical to xContext-preferences)
+
+- `seasonality_adjustment`, `day_of_week`, `last_minute_discount`, `far_future_premium` and `gap_night` can be `{"type": "DIAL", "value": <whole number>}`; `0` = `REC`. Ranges: `day_of_week` `-99`..`100`, the others `-100`..`100` (outside → `400`). Base price dial = `base_price_adjustment` 1 + position/100 (`-99`..`100`); Local events dial = `demand_sensitivity_rules` `global` value 100 + position. See xContext-preferences "Dials" for what each position means.
+- `PUT /preferences/{listing_id}/{setting}` with `{"type": "DIAL", "value": n}` (or a preset) sets one of those five plus `base_price_adjustment`; it keeps `last_minute_discount.curves`. Moving `day_of_week` to a dial or preset drops its `rules` (verified 2026-12-15): print them as removed in the dry-run.
+- Treat a fetched `DIAL` as the client's setting: never reset it unless asked. Print positions in words in the dry-run.
+- `last_minute_discount.curves: "inventory"` = Listing-specific. A body that rewrites `last_minute_discount` without `curves` turns it off: copy the fetched `curves`. Same for `smooth` on seasonality / last minute / far future.
+- Preview returns `min_stay` and `min_price` on each day, so the dry-run can show min-stay effects too.
+
 ### `day_of_week` types (identical to xContext-preferences)
 
 - `REC` is the market's day-of-week pattern; `CON`/`AGG` adjust it. Sent without `rules`, `CON`/`AGG` store the matching preset rule.
 - `ADJ` keeps the market's pattern and multiplies your `rules` on top (`1.1` = 10% higher). `CUS` **replaces** the market's pattern with your `rules`.
-- Generate `ADJ` when the client wants to raise or lower specific days; `CUS` only when they explicitly want to drop the market pattern (say so in the dry-run). Never change a fetched `type` unless asked: a listing saved as `CUS` before `ADJ` existed reads back as `ADJ`.
+- Never turn a fetched `DIAL` into a preset or `ADJ`/`CUS` unless asked. Generate `ADJ` when the client wants to raise or lower specific days; `CUS` only when they explicitly want to drop the market pattern (say so in the dry-run). Never change a fetched `type` unless asked: a listing saved as `CUS` before `ADJ` existed reads back as `ADJ`.
 - `seasonality_adjustment` also has `ADJ` and `CUS`; `last_minute_discount` / `far_future_premium` apply rules only under `CUS`.
 
 ### Length-of-stay discount sign (identical to xContext-preferences)

@@ -6,7 +6,7 @@ import datetime
 # ---------------- CONFIG ----------------
 MARKET_ID = 0                 # market_id from wheelhouse_rmGetMarketReport
 TODAY = "YYYY-MM-DD"          # today's date
-TRY_STLY = True               # set False to skip the early-access attempt
+TRY_STLY = True               # set False to skip the same-time-last-year attempt
 COUNTRY = "US"                # market country (ISO 2-letter, the country_code used with rmGetMarketReport);
                               # picks the holiday table that is left out of baselines
 EXTRA_HOLIDAY_NIGHTS = []     # optional ISO dates (nights) the user wants treated as holidays too

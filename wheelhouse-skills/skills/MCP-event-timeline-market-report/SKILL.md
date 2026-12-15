@@ -83,7 +83,7 @@ prefix, e.g. `mcp__wheelhouse__execute`; `call_tool` is already in scope inside 
 `reference`, `events` (each edition carries its own `start`, `end`, `occ`,
 `base_occ`, `lift_pts`, `adr`, `adr_prem` for the last-year annotations), `unrated`,
 `context`, `holiday_country`, `holiday_note`. Last year here is final data for the date 364 days earlier, so it never
-depends on early-access STLY.
+depends on STLY figures being available for the market.
 
 ## Step 3 - assemble report.json
 

@@ -22,18 +22,19 @@ If a client's request is really "set a specific price for these dates no matter 
 
 | UI Group | Setting | API field(s) | MCP write path |
 |---|---|---|---|
-| Pricing Engine | Base price | `base_price`, `base_price_adjustment` | `wheelhouse_rmPutPreferences` (or `wheelhouse_rmPutPreferenceSetting` for a CON/REC/AGG preset on `base_price_adjustment`) |
+| Pricing Engine | Base price | `base_price`, `base_price_adjustment` | `wheelhouse_rmPutPreferences` (or `wheelhouse_rmPutPreferenceSetting` for a preset or dial position on `base_price_adjustment`; see "Dials") |
 | Pricing Engine | Seasonality | `seasonality_adjustment` | `wheelhouse_rmPutPreferences` / `wheelhouse_rmPutPreferenceSetting` |
-| Pricing Engine | Day of week | `day_of_week` (see "`day_of_week` types") | `wheelhouse_rmPutPreferences` |
-| Pricing Engine | Last minute | `last_minute_discount` | `wheelhouse_rmPutPreferences` / `wheelhouse_rmPutPreferenceSetting` |
+| Pricing Engine | Day of week | `day_of_week` (see "`day_of_week` types") | `wheelhouse_rmPutPreferences` / `wheelhouse_rmPutPreferenceSetting` |
+| Pricing Engine | Last minute | `last_minute_discount` (incl. `curves`, see "Listing-specific last minute") | `wheelhouse_rmPutPreferences` / `wheelhouse_rmPutPreferenceSetting` |
 | Pricing Engine | Far future | `far_future_premium` | `wheelhouse_rmPutPreferences` / `wheelhouse_rmPutPreferenceSetting` |
-| Pricing Engine | Gaps & Adjacencies (pricing) | `gap_night` | `wheelhouse_rmPutPreferences` — **pricing-only**, distinct from the `gap`/`adjacency` rule *types* under Minimum Stays below |
-| Model Weights | Demand sensitivity | `demand_sensitivity_rules` | `wheelhouse_rmPutPreferences` |
-| Model Weights | Historical anchoring | `historical_anchoring_rules` | `wheelhouse_rmPutPreferences` |
+| Pricing Engine | Gaps & Adjacencies (pricing) | `gap_night` | `wheelhouse_rmPutPreferences` / `wheelhouse_rmPutPreferenceSetting` — **pricing-only**, distinct from the `gap`/`adjacency` rule *types* under Minimum Stays below |
+| Pricing Engine | Local events (formerly "Demand sensitivity" under Model Weights) | `demand_sensitivity_rules` | `wheelhouse_rmPutPreferences` |
+| Model Weights | Historical protections (formerly "Historical anchoring") | `historical_anchoring_rules`, `historical_anchoring_mode`, `historical_anchoring_price_source` | `wheelhouse_rmPutPreferences` |
 | Limits | Maximum prices | `maximum_price_rules_v3` | `wheelhouse_rmPutPreferences` |
 | Limits | Minimum prices | `minimum_price_rules_v3`, `min_min_price` (absolute floor) | `wheelhouse_rmPutPreferences` |
 | Operations | Minimum stays | `minimum_stay_rules_v3`, `min_min_stay` (absolute floor), `min_stays_enabled` | `wheelhouse_rmPutPreferences` |
 | Operations | Length of stay pricing | `long_term_discounts`, `weekly_discount`, `monthly_discount` — **sign depends on the listing**, see "Length-of-stay discount sign" | `wheelhouse_rmPutPreferences` |
+| Operations | Asking Rate (+Est. Fees) | `fee_adjustments` (`total_fee_percentage`, `auto_update`) — **replaced as a whole object**; `null` clears it | `wheelhouse_rmPutPreferences` |
 | Calendar Pacing | Occupancy pacing | `occupancy_pacing` | `wheelhouse_rmPutPreferences` |
 | Configuration | Events & Seasons | `custom_date_ranges` | `wheelhouse_rmPutPreferences` — see xContext-events-seasons for the ID-resolution protocol before writing here |
 | (top-level) | Check-in/check-out | `checkin_checkout` (`active`, `auto_adjust`, `check_in_rules`, `check_out_rules`) — **the whole object is replaced**, see Fetch-then-merge | `wheelhouse_rmPutPreferences` |
@@ -46,8 +47,8 @@ If a client's request is really "set a specific price for these dates no matter 
 - `wheelhouse_rmGetPreferencesBatch(channel, listing_ids)` — read several listings at once.
 - `wheelhouse_rmPutPreferences(listing_id, channel, ...fields)` — single-listing write. **Top-level partial update, rule-array full replace** (see Fetch-Then-Merge below — and its schema-default precaution: until verified, send the full merged object rather than relying on omitted fields being left alone).
 - `wheelhouse_rmPutPreferencesBatch(channel, listing_preferences[])` — multi-listing write, same replace semantics per listing. Returns `207` on partial failure, `424` if all fail.
-- `wheelhouse_rmPutPreferenceSetting(listing_id, channel, setting, type|enabled)` — shortcut for setting `base_price_adjustment`, `seasonality_adjustment`, `last_minute_discount`, or `far_future_premium` to a CON/REC/AGG preset, or toggling `automatic_rate_posting`. Carries its own confirmation requirement in the tool description — state listing, setting, current value (fetch first if unknown), and new value before calling.
-- `wheelhouse_rmPreviewPreferences(listing_id, channel, price_model?, price_model_id?)` — non-mutating; returns recommendations as if the given preferences were applied. Use before committing any change with non-obvious downstream *price* effects (seasonality, day-of-week, min/max price rules). **Preview cannot show minimum-stay effects:** the response never populates `min_stay` (always omitted), and also omits `global_min_stay` and `automatic_rate_posting_enabled`. For min-stay and check-in/check-out changes, see step 6 of the Write protocol instead. Send Preview the full merged preference object, never a single field — see "Schema-default precaution" below.
+- `wheelhouse_rmPutPreferenceSetting(listing_id, channel, setting, type, value?|enabled)` — shortcut for setting `base_price_adjustment`, `seasonality_adjustment`, `day_of_week`, `last_minute_discount`, `far_future_premium` or `gap_night` to a `CON`/`REC`/`AGG` preset or a `DIAL` position (`type: "DIAL"` plus `value`; see "Dials"), or toggling `automatic_rate_posting`. It changes only the type and dial position: on `last_minute_discount` it keeps the stored `curves`, and on `day_of_week` a dial position **replaces any stored `rules`** (verified 2026-12-15). Carries its own confirmation requirement in the tool description — state listing, setting, current value (fetch first if unknown), and new value before calling.
+- `wheelhouse_rmPreviewPreferences(listing_id, channel, price_model?, price_model_id?)` — non-mutating; returns recommendations as if the given preferences were applied. Use before committing any change with non-obvious downstream *price* effects (seasonality, day-of-week, min/max price rules). Each day carries `min_stay` (from the listing's min-stay settings with the request's changes applied) and `min_price`, so a preview also shows minimum-stay and minimum-price effects (verified 2026-12-15). It omits `global_min_stay` and `automatic_rate_posting_enabled`, and doesn't show check-in/check-out days (see step 6 of the Write protocol). Send Preview the full merged preference object, never a single field — see "Schema-default precaution" below.
 - `wheelhouse_rmCopyPreferences(listing_id, channel, copy_preferences_from: {listing_id, channel}, copy_custom_rates)` — **destructive**, overwrites the target's entire preference set. `channel` (the target's) and `copy_preferences_from` (the source, as `{listing_id, channel}`) are both required. **`copy_custom_rates` defaults to `true` — omitting it also copies the source's custom rates onto the target.** Always pass it explicitly: `false` unless the client asked for custom rates to be copied too. Carries its own mandatory-confirmation requirement in the tool description: state source and target listings and the exact `copy_custom_rates` value you will send (true/false, i.e. whether custom rates are also copied), and do not call until both are explicitly confirmed. `409` = another request is in progress for the listing, retry after it completes; `422` = validation failed (e.g. the source channel could not be determined). Event/season IDs are listing-scoped — after a copy, rules referencing `seasonal`/`event` IDs on the source may need remapping on the target (see xContext-events-seasons).
 - `wheelhouse_rmGetPreferencesChangelog(listing_id, channel, start_date?, end_date?)` — full history of everything recorded against the listing (not just preferences) — use to log/verify what a write actually changed, and to see custom-rate history (not exposed on the Custom Rates read endpoints themselves).
 
@@ -82,12 +83,44 @@ Per-type field shape:
 
 **`priority` is read-only everywhere.** The schema marks it explicitly: "assigned automatically by the server based on rule type; any value submitted in a request body is ignored." Never read or write it — precedence is entirely type-driven (see hierarchy table below).
 
+### Dials
+
+In the Wheelhouse app each pricing-engine setting has a dial: `0` is the Wheelhouse recommendation (`REC`), one direction favors price and the other occupancy, and `CON`/`AGG` are fixed positions on it. Five settings store a position as `{"type": "DIAL", "value": <whole number>}`:
+
+| Setting | `value` range | What the position means |
+|---|---|---|
+| `seasonality_adjustment` | `-100` to `100` | Scales the market's seasonal swings by `value` percent; `-100` flattens them. `CON` = `-20`, `AGG` = `20`. |
+| `day_of_week` | `-99` to `100` | Moves Friday and Saturday prices by `value` percent on top of the market's pattern. `CON` = `-5`, `AGG` = `5`. |
+| `last_minute_discount` | `-100` to `100` | `-100` = `CON`, `0` = `REC`, `50` = `AGG`, `100` turns the discount off. |
+| `far_future_premium` | `-100` to `100` | `-100` = `AGG` (no premium), `0` = `REC`, `100` = `CON`. |
+| `gap_night` | `-100` to `100` | `-100` prices gap nights at 0.9 × the `REC` price, `-50` = `CON`, `0` = `REC`, `100` = `AGG` (no gap-night discount). |
+
+Two more settings keep their dial in an existing field: **base price** — `base_price_adjustment` = 1 + position/100 (range `-99` to `100`; `15` → `1.15`, `-10` → `0.9` = `CON`); **Local events** — the `global` rule of `demand_sensitivity_rules` has `value` 100 + position (`-20` → `80`).
+
+- **Reads return dials as stored, including ones set in the app.** A fetched `DIAL` is the client's setting: describe it as a position ("day-of-week dial at +15, Fri/Sat 15% above the market pattern"), never as an unknown type, and never reset it to a preset or change its `value` unless asked.
+- A value outside the range, or not a whole number, returns `400`.
+- **Moving `day_of_week` from `ADJ`/`CUS` to a dial (or a preset) drops its custom `rules`.** If the fetched object has rules, list them in the confirmation as "will be removed".
+- When a client says "a bit more aggressive" or "10% higher on weekends", a dial position is usually the closest match; preview it and state the position in words.
+- `base_price_conservative` / `base_price_aggressive` in recommendations are still the presets (90% / 110%); for any other position, multiply `base_price_recommended` by `base_price_adjustment`.
+
+### Listing-specific last minute (`curves`)
+
+`last_minute_discount.curves: "inventory"` prices the discount from curves fitted to the listing's market, bedroom count and month of stay instead of the single market curve (**Listing-specific** in the app). `type` still sets the strength. A full write replaces the whole `last_minute_discount` object, so **a write that leaves `curves` out turns Listing-specific off**: keep the fetched `curves` unless the client asked to change it. `wheelhouse_rmPutPreferenceSetting` keeps it (verified 2026-12-15). `curves` is dropped under `CUS`.
+
+### Smoothing
+
+`seasonality_adjustment`, `last_minute_discount` and `far_future_premium` take `smooth`: `true` eases the value between rules instead of stepping at each rule's edge; `false` (also how a stored `null` reads) steps. Keep the fetched `smooth` on every write of these objects unless the client is changing it.
+
+### Historical protections price source
+
+`historical_anchoring_price_source` sets which historical price historical anchoring weighs in: `observed` (the listing's price as Wheelhouse saw it on the channel once the date booked; the default for listings that never chose), `posted` (the price Wheelhouse last posted before it booked) or `posted_with_fallback` (posted where there is one, otherwise observed).
+
 ### `day_of_week` types
 
 - `REC` is the market's day-of-week pattern; `CON` and `AGG` adjust it conservatively or aggressively. Sent without `rules`, `CON`/`AGG` store the matching preset rule (so re-saving one can change prices; see Fetch-then-merge).
 - `ADJ` keeps the market's pattern and multiplies your `rules` on top of it (values are multipliers: `1.1` = 10% higher).
 - `CUS` **replaces** the market's pattern with your `rules`; a day with no rule prices the same as every other day.
-- **Default to `ADJ`** when a client asks to raise or lower specific days. Use `CUS` only when the client explicitly wants to drop the market's weekday pattern, and say so in the confirmation. Never change a fetched `type` (e.g. `ADJ` → `CUS`) unless the client asked: a listing saved as `CUS` before `ADJ` existed now reads back as `ADJ`, which is how it prices. Always preview a `day_of_week` change.
+- **Default to `ADJ`** when a client asks to raise or lower specific days. Use `CUS` only when the client explicitly wants to drop the market's weekday pattern, and say so in the confirmation. Never change a fetched `type` (e.g. `ADJ` → `CUS`, or a `DIAL` to a preset) unless the client asked: a listing saved as `CUS` before `ADJ` existed now reads back as `ADJ`, which is how it prices. Always preview a `day_of_week` change.
 - `seasonality_adjustment` also has `ADJ` (market pattern × your rules) and `CUS`; `last_minute_discount` and `far_future_premium` apply rules only under `CUS`. Rules stored under any other type have no effect.
 
 ### Length-of-stay discount sign
@@ -130,7 +163,7 @@ So: **always fetch current preferences (`wheelhouse_rmGetPreferences`) before an
 
 The prose above says omitting a field leaves it unchanged, but the MCP tool schemas for `wheelhouse_rmPutPreferences`, `wheelhouse_rmPutPreferencesBatch`, and `wheelhouse_rmPreviewPreferences` (and the OpenAPI PUT/preview body) declare defaults: `[]` for `minimum_stay_rules_v3`, `minimum_price_rules_v3`, `maximum_price_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`, `custom_date_ranges`; `0` for `min_min_price`, `min_min_stay`, `weekly_discount`, `monthly_discount`; and empty-object defaults for `long_term_discounts` and `occupancy_pacing`. It is **not confirmed** whether any layer fills these in for an omitted field. If one does, a "base price only" write would wipe every rule array and zero the floors, and a preview would show prices as if every rule were gone. Until verified:
 
-- **Always send Preview and PUT the full merged preference object** (the fetched preferences with your change applied), never a single field on its own — **except `day_of_week` and `gap_night`: leave those two out unless the client is changing them.** Neither has a declared default, so omitting them is safe, while echoing them back is not: a `day_of_week` stored as `CON`/`AGG` with no `rules` stores the preset rule when re-sent (changing prices the client didn't ask to change), and an echoed `gap_night` returns a warning on every multi-unit write. If `day_of_week` is in scope and the fetched object is `CON`/`AGG` with empty or null `rules`, preview first and tell the client re-saving it applies the preset.
+- **Always send Preview and PUT the full merged preference object** (the fetched preferences with your change applied, keeping `curves`, `smooth` and any `DIAL` `value` as fetched), never a single field on its own — **except `day_of_week` and `gap_night`: leave those two out unless the client is changing them.** Neither has a declared default, so omitting them is safe, while echoing them back is not: a `day_of_week` stored as `CON`/`AGG` with no `rules` stores the preset rule when re-sent (changing prices the client didn't ask to change), and an echoed `gap_night` returns a warning on every multi-unit write. If `day_of_week` is in scope and the fetched object is `CON`/`AGG` with empty or null `rules`, preview first and tell the client re-saving it applies the preset.
 - **After the next real write, verify it:** re-fetch with `wheelhouse_rmGetPreferences` and diff against the pre-write fetch (every field you didn't intend to change should be identical), and check `wheelhouse_rmGetPreferencesChangelog` for unexpected entries.
 - **Read-only test to resolve this** (for a maintainer, no writes): on a listing that has min-price rules, call `wheelhouse_rmPreviewPreferences` with only `base_price` set to its current value. Compare the preview prices with `wheelhouse_rmGetPriceRecommendations` and the floors with `wheelhouse_rmGetMinMaxPrices`. If they match, defaults are not being filled in and this precaution can be softened.
 
@@ -148,7 +181,7 @@ Not every channel (PMS/integration connection — see the lexicon reference for 
 3. **Check `supported_settings`** for the setting(s) being changed.
 4. **Check the rule hierarchy** for conflicts with existing rules covering the same dates/scope.
 5. **Decompose multi-step intents.** A single request ("open up availability for the long weekend") often implies changes across multiple settings (e.g. minimum stay + check-in/check-out). Surface the complete plan — every setting, current value, and proposed new value — before the first write call.
-6. **Use `PreviewPreferences`** before committing changes with non-obvious downstream price effects (seasonality, day-of-week, min/max price rules) so the client can see the projected recommendations first — sending the full merged preference object (see the schema-default precaution above). **Preview can't show min-stay effects**, so for minimum-stay and check-in/check-out changes, instead explain the rule-hierarchy outcome (which rule will win on which dates, including the `apply_gap_night_rules_to_overrides` check) before the write, then verify after it with `wheelhouse_rmGetMinStayCalendar` (`null` = no rule covers that date) and `wheelhouse_rmGetCheckinCheckout` (`204` = check-in/check-out not configured).
+6. **Use `PreviewPreferences`** before committing changes with non-obvious downstream price effects (seasonality, day-of-week, dials, min/max price rules, minimum stays) so the client can see the projected prices and each day's `min_stay` first — sending the full merged preference object (see the schema-default precaution above). Preview doesn't show check-in/check-out days, so for those changes (and to confirm a minimum-stay change after writing) also explain the rule-hierarchy outcome (which rule will win on which dates, including the `apply_gap_night_rules_to_overrides` check) before the write, then verify after it with `wheelhouse_rmGetMinStayCalendar` (`null` = no rule covers that date) and `wheelhouse_rmGetCheckinCheckout` (`204` = check-in/check-out not configured).
 7. **Confirm with the client** before every write, single or batch — this default has no built-in bypass in this skill. If a client explicitly asks to skip per-write confirmation for the rest of the session, that's a session-level choice the client makes explicitly; still log every action taken afterward regardless.
 8. **Write**, including every rule you want to retain per the fetch-then-merge rule above, as the full merged preference object (schema-default precaution). For a copy, pass `copy_custom_rates` explicitly.
 9. **Check the `warnings` array** on the response and surface any non-empty result to the client.

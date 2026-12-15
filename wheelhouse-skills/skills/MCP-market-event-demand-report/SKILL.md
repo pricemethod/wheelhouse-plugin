@@ -99,9 +99,9 @@ client's prefix, e.g. `mcp__wheelhouse__execute`; `call_tool` is already in scop
 inside it). It makes one long market pull (~6-8 s), tries
 `basis=stly` once, and returns:
 
-- `overview.basis`: `"stly"` (same time last year - early access) or `"ly_final"`
-  (fallback: same calendar month last year, final results). Accounts without early
-  access get a 403 on `stly`; that is expected, the block falls back by itself.
+- `overview.basis`: `"stly"` (same time last year) or `"ly_final"`
+  (fallback: same calendar month last year, final results). A market whose last-year
+  figures aren't ready returns `404` on `stly`; that is expected, the block falls back by itself.
 - `overview.groups.all`: the six months for the whole market.
 - `reference`, `events` (each with `tier`, `score`, `editions`), `unrated`.
 
@@ -183,8 +183,9 @@ comparison basis used (STLY or LY final). Offer the next market.
 
 ## When it comes back wrong
 
-- **`basis=stly is not enabled`** in `stly_note` - expected without early access;
-  the page labels everything "LY final".
+- **A `404` in `stly_note`** - the market's last-year figures aren't available yet;
+  the page labels everything "LY final". Any other error there (for example a `403`)
+  is unexpected now that `basis=stly` needs no early access: offer feedback.
 - **400 "end_date should always be greater than start_date"** - the API rejects
   single-day ranges; the blocks never send one, so check a hand-made call.
 - **Market occupancy fields missing, only `nights_bookable` in rows** - someone
