@@ -202,11 +202,13 @@ def median(xs):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")   # the report has non-ASCII symbols; Windows consoles default to cp1252
     args = sys.argv[1:]
     if not args:
         print(__doc__)
         sys.exit(1)
-    data = json.load(open(args[0]))
+    data = json.load(open(args[0], encoding="utf-8"))
     out_dir = "."
     if "--out-dir" in args:
         out_dir = args[args.index("--out-dir") + 1]
@@ -491,9 +493,9 @@ def main():
         "monthly": {g: {m: {k: v for k, v in r.items() if k in ("los_high", "los_avg")}
                         for m, r in sorted(groups[g]["months"].items())} for g in gorder},
     }
-    json.dump(evidence, open(os.path.join(out_dir, "mlos_evidence.json"), "w"), indent=1)
-    open(os.path.join(out_dir, "mlos_report.md"), "w").write(report)
-    json.dump(plan, open(os.path.join(out_dir, "mlos_plan.json"), "w"), indent=2)
+    json.dump(evidence, open(os.path.join(out_dir, "mlos_evidence.json"), "w", encoding="utf-8"), indent=1)
+    open(os.path.join(out_dir, "mlos_report.md"), "w", encoding="utf-8").write(report)
+    json.dump(plan, open(os.path.join(out_dir, "mlos_plan.json"), "w", encoding="utf-8"), indent=2)
     print(report)
 
 

@@ -49,7 +49,7 @@ ADR + fees per booking = (`total_price` - `taxes`) / nights. Real PMS-connected 
 
 ## 3. Data pulls
 
-The blocks below assume the Wheelhouse MCP's code-execution tool (named `execute` or similar, with `call_tool` in scope). Limits seen in testing: max 50 `call_tool` per block and a per-block time limit -> keep each block to about 15-25 calls. If your client has no execute tool, make the same `wheelhouse_rm*` calls directly, one at a time. Import what you use (`json`, `datetime`, `asyncio`, `math`, `re`, `statistics` are available; third-party packages are not). Market endpoints return intermittent 502s: wrap every market call in up to 3 attempts with `await asyncio.sleep(1)` between.
+The blocks below assume the Wheelhouse MCP's code-execution tool (named `execute` or similar, with `call_tool` in scope). Limits seen in testing: max 50 `call_tool` per block and a per-block time limit -> keep each block to about 15-25 calls. If your client has no execute tool, make the same `wheelhouse_rm*` calls directly, one at a time. Import what you use (`json`, `datetime`, `asyncio`, `math`, `re`, `statistics` are available; third-party packages are not). Market endpoints return intermittent 502s: wrap every market call in up to 3 attempts with `await asyncio.sleep(1)` between. Retry only 5xx errors and timeouts: a `404` "Market not accessible" is permanent (no Pro listing in the market), so stop at the first one and tell the user (see section 8) instead of retrying every call.
 
 **Block A - listing + market time series (about 10 calls)**
 - `wheelhouse_rmGetListing` -> `market_id`, `neighborhood_id`, `num_bedrooms`, fees, `automatic_rate_posting_enabled`.
@@ -200,7 +200,7 @@ After the output, ask once:
 - No 30-59 bookings at all: price check uses all-bookings index by month and says so.
 - Month with zero listing bookings: show "no bookings", exclude from the weakest count.
 - Segment month with zero bookings: show "-".
-- Multi-unit listings: group the price calendar by `unit_number` before counting blocked nights.
+- Multi-unit listings: group the price calendar by `unit_number` before counting blocked nights, and count calendar nights as days × units in Check 5 (each reservation occupies one unit), or the listing's occupancy reads several times too high.
 - Mixed currencies in a segment: shares are unitless, so they are fine; skip segment price comparisons.
 - Listing currency differs from the market's: convert per Block A's currency check, or skip Check 4 and verdicts 2-3 when no rate is available.
 

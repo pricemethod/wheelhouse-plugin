@@ -176,8 +176,8 @@ parameter, without an error, so `["occupancy", "occupancy_adjusted"]` comes
 back with `occupancy_adjusted` only (checked live on 2026-12-15). That is what
 an earlier "occupancy fields missing" result was.
 
-These calls have taken about **7–10 seconds each** in testing, so only 2–3 fit per block — five in
-one block times out. Split across two blocks and return the raw daily series.
+These calls have taken about **7–12 seconds each** in testing, so keep to 2 per block (two plus
+the bedroom-groups call took about 31 seconds) — five in one block times out. Split across two blocks and return the raw daily series.
 
 A bucket can come back with an **empty `data` array** without raising, usually
 where the market has no Pro coverage. Check it. Never treat a missing series as
@@ -219,7 +219,7 @@ for x in L:
                        {"market_id": m, "neighborhood_id": nb}))
             nb_groups[key] = [r["bedrooms"] for r in (g or {}).get("bedroom_groups", [])]
         except Exception as e:                 # 404 "Market not accessible" = no Pro listing there
-            nb_fail[key] = str(e)[-120:]           # the end of the message holds the reason
+            nb_fail[key] = str(e)[-160:]           # the end of the message holds the reason
     if key in nb_fail: continue
     bk = (m, nb, pick_group(nb_groups[key], x.get("num_bedrooms")))
     bucket[bk] = bucket.get(bk, 0) + 1
@@ -233,7 +233,7 @@ for bk in bucket:
     try:
         rows = (unwrap(await call_tool("wheelhouse_rmGetNeighborhoodTimeSeries", p)) or {}).get("data") or []
     except Exception as e:
-        rows = []; nb_fail[(m, nb)] = str(e)[-120:]
+        rows = []; nb_fail[(m, nb)] = str(e)[-160:]
     if not rows: empty.append([m, nb, grp]); continue
     series["%s|%s|%s" % (m, nb, grp or "all")] = {"weight": bucket[bk],
         "occ": {r["stay_date"]: r.get("occupancy_adjusted") for r in rows}}
@@ -243,9 +243,10 @@ return {"series": series, "empty": empty, "no_neighborhood": no_nbhd,
 ```
 
 - **Cost.** One bedroom-groups call per neighborhood plus one series call per
-  neighborhood × bedroom group: in testing about 1–2 seconds each, so a 17-listing
+  neighborhood × bedroom group: in testing about 1–3 seconds each, so a 17-listing
   segment across 16 neighborhoods took 33 calls and about 50 seconds. Keep to
-  roughly 12 neighborhoods per block (split `L` across blocks beyond that), and
+  roughly 5 neighborhoods per block, which stays under the 30-second target
+  (split `L` across blocks beyond that; each block's `series` merge into one), and
   above ~50 calls in total tell the user it will take a few minutes against the
   60 requests/minute limit, or offer the market benchmark instead.
 - **Weights.** Each series' `weight` is its listing count; Step 3 divides by the

@@ -79,81 +79,81 @@ the next four months, and state all three assumptions at the top of the reply.
 **No segment, or just one listing?** A saved segment isn't required. If the
 user wants one listing (or a few they name), or the account has no segments,
 resolve them with `wheelhouse_rmGetListings`, take the market from their
-`market_id`, and use the Step 1 alternative below instead of the segment
-aggregate. Never create a segment to get here: `wheelhouse_rmPostSegments` is
+`market_id`, and run Step 1 with `IDS` set to their `wheelhouse_id`s instead of
+the segment's. Never create a segment to get here: `wheelhouse_rmPostSegments` is
 a write to the user's account that this read skill doesn't need. Label the
 line with the listing's name (or "N listings") instead of a segment name.
 
 ## Step 1 - the segment, month by month
 
-`wheelhouse_rmGetSegmentAggregatedMetrics`, through the MCP's `execute` tool.
-One window only - no last-year loop.
+Read the segment's nights from its price calendars with
+`wheelhouse_rmBulkGetPriceCalendar` (up to 100 listings per call, **31 nights
+at most** per call) and roll them up per month, through the MCP's `execute`
+tool. Roll-up: `booked` = rows with `is_booked`, `bookable` = booked + rows with
+`is_available` (blocked nights are left out, which makes it adjusted occupancy),
+`occ_adj = booked / bookable`. Test `is_booked` before `is_available`, and count
+every row of a multi-unit listing (one row per unit per date).
 
 ```python
-SEG = 12345   # example value
-MONTHS = ["2026-09-01","2026-10-01","2026-11-01","2026-12-01"]
-out = {}
-for d in MONTHS:
-    r = await call_tool("wheelhouse_rmGetSegmentAggregatedMetrics",
-                        {"segment_id": SEG, "dates": [d]})
-    row = r["data"][0]
-    out[d] = {"occ_adj": row["occupancy_adjusted"],
-              "occ": row["occupancy"],
-              "booked": row["nights_booked"],
-              "bookable": row["nights_bookable"],
-              "calendar": row["nights_calendar"]}
-return out
+import datetime as dt
+SEG = 12345                                     # example value
+START, END = "2026-09-01", "2026-12-31"         # first night of the first month, last night of the last
+
+def unwrap(r):
+    return r["result"] if isinstance(r, dict) and "result" in r else r
+
+L, page = [], 1                                 # page until a short page
+while True:
+    r = unwrap(await call_tool("wheelhouse_rmGetSegmentListings",
+                {"segment_id": SEG, "exclude_inactive": True, "per_page": 100, "page": page}))
+    L += r
+    if len(r) < 100: break
+    page += 1
+hidden = sum(1 for x in L if x.get("is_hidden"))
+IDS = [str(x["wheelhouse_id"]) for x in L if not x.get("is_hidden")]   # hidden listings are still returned
+# No segment? Skip the paging above and set IDS to the listings' wheelhouse_ids (strings).
+
+out, fails, calls = {}, [], 0
+for i in range(0, len(IDS), 100):               # at most 100 listings per call
+    s, e = dt.date.fromisoformat(START), dt.date.fromisoformat(END)
+    while s <= e:
+        w = min(e, s + dt.timedelta(days=30))   # 31 nights per call
+        c = unwrap(await call_tool("wheelhouse_rmBulkGetPriceCalendar",
+              {"channel": "wheelhouse", "listing_ids": IDS[i:i + 100],
+               "start_date": str(s), "end_date": str(w)}))
+        calls += 1
+        fails += c.get("errors") or []          # listings it couldn't read; the rest still return
+        for blk in c.get("data") or []:
+            for n in blk.get("price_calendar") or []:
+                m = out.setdefault(n["stay_date"][:7], {"booked": 0, "bookable": 0})   # "2026-09", same key as step 2
+                if n.get("is_booked"):      m["booked"] += 1; m["bookable"] += 1
+                elif n.get("is_available"): m["bookable"] += 1
+        s = w + dt.timedelta(days=1)
+for m in out.values():
+    m["occ_adj"] = m["booked"] / m["bookable"] if m["bookable"] else None
+fails = list({f.get("listing_id"): f for f in fails}.values())   # one entry per listing, not per window
+return {"months": out, "fails": fails, "listings": len(IDS),
+        "hidden_skipped": hidden, "calendar_calls": calls}
 ```
 
-**`dates` takes an array but only honours the last entry.** Passing four dates
-returns one row - for the *last* month in the list, with no error and no hint
-that three were dropped. Call it once per month, in a loop, as above. This is
-the single most likely way to ship a chart of the wrong months.
+Four months is four calls per 100 listings and a few seconds. Report any
+listing in `fails` (it carries `listing_id`, `status` and `error`; it is left
+out of the line) and mention `hidden_skipped` if it isn't zero.
 
 Keep `booked` and `bookable` for every month. They go in the tooltip, and they
 are what tells a reader whether a low figure is a problem or three nights of
 noise.
 
-**Step 1 for one listing or a few named listings (no segment).** Read their
-nights with `wheelhouse_rmBulkGetPriceCalendar` (`channel` = `"wheelhouse"`, `listing_ids`
-= their `wheelhouse_id`s as strings, up to 100 per call), one call per **31
-nights at most** — a longer range returns `400` "The date range may cover at
-most 31 nights", so split the months into windows of 31 nights or fewer. Roll
-the rows up per month: `booked` = rows with `is_booked`, `bookable` = booked +
-rows with `is_available` (blocked nights are left out, which makes it adjusted
-occupancy), `occ_adj = booked / bookable`. Test `is_booked` before
-`is_available`, and count every row of a multi-unit listing (one row per unit
-per date).
+**Don't use `wheelhouse_rmGetSegmentAggregatedMetrics` (or the monthly KPIs) as
+the source.** In testing (December 2026) both reported fewer than half the
+booked nights for future months that the same listings' calendars and accepted
+reservations showed, with freshly computed stats. They are fine as a cross-check;
+if you use them, call once per month: `dates` takes an array but only honours
+the last entry, without an error.
 
-```python
-import datetime as dt
-IDS = ["12345678", "23456789"]                  # example wheelhouse_ids
-START, END = "2026-09-01", "2026-12-31"
-
-def unwrap(r):
-    return r["result"] if isinstance(r, dict) and "result" in r else r
-
-s, e, out, fails = dt.date.fromisoformat(START), dt.date.fromisoformat(END), {}, []
-while s <= e:
-    w = min(e, s + dt.timedelta(days=30))       # 31 nights per call
-    c = unwrap(await call_tool("wheelhouse_rmBulkGetPriceCalendar",
-          {"channel": "wheelhouse", "listing_ids": IDS, "start_date": str(s), "end_date": str(w)}))
-    fails += c.get("errors") or []              # listings it couldn't read; the rest still return
-    for blk in c.get("data") or []:
-        for n in blk.get("price_calendar") or []:
-            m = out.setdefault(n["stay_date"][:7] + "-01", {"booked": 0, "bookable": 0})
-            if n.get("is_booked"):      m["booked"] += 1; m["bookable"] += 1
-            elif n.get("is_available"): m["bookable"] += 1
-    s = w + dt.timedelta(days=1)
-for m in out.values():
-    m["occ_adj"] = m["booked"] / m["bookable"] if m["bookable"] else None
-fails = list({f.get("listing_id"): f for f in fails}.values())   # one entry per listing, not per window
-return {"months": out, "fails": fails}
-```
-
-Four months for a handful of listings is four calls and a few seconds. Report
-any listing in `fails` (it carries `listing_id`, `status` and `error`) and leave
-it out of the line.
+**One listing or a few named listings (no segment):** resolve them with
+`wheelhouse_rmGetListings`, set `IDS` to their `wheelhouse_id`s as strings, and
+run the same block without the paging.
 
 ## Step 2 - the benchmark
 
@@ -212,7 +212,7 @@ for nb in NBS:
         h = unwrap(await call_tool("wheelhouse_rmGetNeighborhoodTimeSeries", dict(p, performance="high")))
         w = unwrap(await call_tool("wheelhouse_rmGetNeighborhoodTimeSeries", p))
     except Exception as e:                       # 404 "Market not accessible" = no Pro listing there
-        skipped.append([nb, str(e)[-120:]]); continue   # the end holds the reason
+        skipped.append([nb, str(e)[-160:]]); continue   # the end holds the reason
     if not (h or {}).get("data"):
         skipped.append([nb, "no high-performer rows"]); continue
     hi.append(h["data"]); whole.append((w or {}).get("data") or [])
@@ -220,9 +220,10 @@ return {"updated_at": (h or {}).get("updated_at"), "high": roll_many(hi),
         "whole": roll_many(whole), "used": len(hi), "skipped": skipped}
 ```
 
-Two calls per neighborhood at about 1–2 seconds each in testing (six
-neighborhoods took about 23 seconds), so keep to about six neighborhoods per
-`execute` block and split beyond that; returning `rowsets` per block and
+Two calls per neighborhood at about 1–5 seconds each in testing (six
+neighborhoods took about 23 seconds in one run; three took about 29 seconds in
+another), so keep to about three neighborhoods per `execute` block and split
+beyond that; returning `rowsets` per block and
 pooling at the end gives the same result. If more than a dozen neighborhoods
 are involved, say it will take a few minutes, or suggest the market benchmark.
 Report `skipped` neighborhoods and how many of the segment's listings they hold;
@@ -343,8 +344,10 @@ stay, listing quality or a calendar opened late - offer
 
 ## When it comes back wrong
 
-- **One month of segment data instead of all of them** - `dates` was passed as
-  an array. Loop one date per call.
+- **Segment line far below the calendars** - the segment aggregate or monthly
+  KPIs were charted instead of the Step 1 calendar roll-up; they can undercount
+  future booked nights. (If you cross-check with the aggregate and get one month
+  back instead of several, `dates` was passed as an array: one date per call.)
 - **Market line flat at zero, or only `nights_bookable` in the rows** - the
   `metric` parameter was passed. Omit it.
 - **Market data empty** - no Pro tier listing in that market, or the window
@@ -365,10 +368,10 @@ stay, listing quality or a calendar opened late - offer
   it; don't retry unchanged.
 - **`ModuleNotFoundError`** - an import of a module the sandbox doesn't have
   (anything beyond basic standard-library modules).
-- **Segment occupancy higher than the app shows** - check `occupancy` vs
-  `occupancy_adjusted`. Adjusted excludes blocked nights and is the right
-  like-for-like against the benchmark's `occupancy_adjusted`; mixing the two
-  inflates one side.
+- **Segment occupancy differs from the app** - the Step 1 figure is adjusted
+  occupancy (blocked nights excluded), the right like-for-like against the
+  benchmark's `occupancy_adjusted`; the app may be showing unadjusted
+  occupancy, or monthly stats that undercount (see Step 1).
 - **Four lines on the page** - last year crept in. This skill is two series.
 
 ## Feedback to Wheelhouse

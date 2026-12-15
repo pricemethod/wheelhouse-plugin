@@ -57,7 +57,11 @@ Join all three KPI results plus the listings map on `wheelhouse_id`.
 - **Gate 2 -- availability:** keep only `nights_available (0_60) >= 30`
   (50% of the 60-day window) -- **provisional, tune per portfolio**. Below
   this, there isn't enough open inventory left to meaningfully act on even
-  a perfect diagnosis.
+  a perfect diagnosis. **Multi-unit listings** (`number_of_active_units` not
+  null in `GetListings`) report `nights_available` summed across their units
+  (a live multi-unit listing showed several hundred available nights in the
+  60-day window), so compare them against 30 × the unit count, and use
+  available nights per unit in the tie-break below.
 - `exclude_inactive` on the bulk KPI calls defaults to `true` -- rely on
   that rather than re-filtering `is_active` yourself.
 

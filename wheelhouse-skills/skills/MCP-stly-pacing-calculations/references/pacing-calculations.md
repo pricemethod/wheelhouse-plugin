@@ -119,7 +119,7 @@ gross_revenue_for_period = gross_nightly_rate × nights_in_period
 | Revenue (+ Fees) | sum of pro-rated `gross_revenue_for_period` | — |
 | ADR (Rent) | Revenue (Rent) ÷ Nights (Booked) | `null` if Nights (Booked) = 0 |
 | ADR (+ Fees) | Revenue (+ Fees) ÷ Nights (Booked) | `null` if Nights (Booked) = 0 |
-| Occupancy (unadjusted) | Nights (Booked) ÷ Nights (Calendar) | Nights (Calendar) = total days in the period |
+| Occupancy (unadjusted) | Nights (Booked) ÷ Nights (Calendar) | Nights (Calendar) = days in the period × the listing's units (1 for a single-unit listing; for a multi-unit listing, the number of distinct `unit_number` values in its price calendar, or `number_of_active_units`). This is how Wheelhouse's own `nights_calendar` KPI counts them: an 8-unit listing has 248 calendar nights in a 31-day month |
 | Occupancy (Adjusted) | Nights (Booked) ÷ Nights (Bookable) | Nights (Bookable) = Nights (Calendar) − Nights (Blocked); see §6 |
 
 **Important:** the `Nights (Booked)` in the Adjusted Occupancy formula is the *same* reservations-derived figure computed above (STLY-cutoff-filtered on the prior-year side) — not a recount of `is_booked: true` rows from `price_calendar`. `price_calendar` is consulted only to get `Nights (Blocked)` for the denominator. This matters specifically on the STLY side: `price_calendar` reflects how each date *ultimately* settled, so a `price_calendar`-based booked-night count would include reservations made *after* the STLY cutoff and silently break the on-the-books comparison. Keep the numerator and denominator sourced from two different fetches on purpose.
@@ -179,6 +179,7 @@ Occupancy (Adjusted)   = Nights (Booked) ÷ Nights (Bookable)
 ```
 blocked_diff = |blocked_days_current − blocked_days_stly|
 warn when blocked_diff >= 5 nights AND blocked_diff >= 20% of the period's calendar nights
+             (calendar nights = days × units, as in §5, so a multi-unit listing needs a proportionally larger swing)
 ```
 
 Both conditions are needed so a short period with a 2-night swing, or a long one with a small relative swing, doesn't trigger it. When it fires, add one line under the table: the two blocked counts, that Adjusted Occupancy variance is driven by the blocked-night difference, that blocked nights may include stays from iCal-only channels, and to read Occupancy (Unadjusted) and Nights Booked (both shown in the table) alongside it. Set `blocked_nights_warning: true` on that period in automation payloads.

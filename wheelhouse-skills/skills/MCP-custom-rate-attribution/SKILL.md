@@ -41,7 +41,7 @@ Call `wheelhouse_rmGetPreferencesChangelog` with `event = ["Custom rates"]` and 
 **`msg` fallback.** Each event's `msg` is HTML, `<br>`-separated. Split on `<br>`. Each line matches one of:
 
 - `Fixed rate added for {start} - {end} with {values}` — type `fixed`, dollar values
-- `Automated rate added for {start} - {end} with {values}` — type `adjustment`, percentage values (the changelog calls it "Automated rate"; the API field is `adjustment` — same reconcile-terminology caveat as elsewhere in this plugin)
+- `Automated rate added for {start} - {end} with {values}` — type `adjustment`, percentage values given as the change from the recommendation (`10.0%` = +10%; the structured `day_of_week` values use the same scale with `unit: "percent"`, while `wheelhouse_rmGetCustomRates` returns that rate as `110`) (the changelog calls it "Automated rate"; the API field is `adjustment` — same reconcile-terminology caveat as elsewhere in this plugin)
 - `Fixed rate removed for {start} - {end} with {values}` / `Automated rate removed for ...`
 - `Automated rate split off for {start} - {end} with {values} (Originally created by {name})` — **not a removal.** It is the part of an existing rate that stayed in force when a newer rate was set on some of its dates. Example: Dec 17-19 at -15% is added; later Dec 17 alone is set to -25%, and the changelog logs "removed Dec 17-19", "added Dec 17" and "split off for Dec 18-19 at -15%". `wheelhouse_rmGetCustomRates` still shows Dec 18-19 at -15%. Treat the split-off range as the **original rate continuing** on those dates, with the original's value and its original `added_at` (the time it was first set), not the split time.
 

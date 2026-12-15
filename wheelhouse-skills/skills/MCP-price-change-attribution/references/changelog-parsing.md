@@ -46,6 +46,14 @@ Split `msg` on `<br>`. Each resulting line is independently classified. One even
 | `Global weekly discounts modified: <value>` | General | new value. Only stays of 7+ nights can be affected, so say so next to the pace read |
 | `Asking Rate (+Est. Fees) changed to ...` | Informational | a recorded result, not a pricing decision: list it under "Other changes in the window", don't score it |
 | `Custom date ranges modified: ...` | Informational | the Events & Seasons definitions changed (names or dates). The rules that use them are logged on their own lines; list this one under "Other changes" and use it only to explain why an Event/Seasonal line's dates moved |
+| `Absolute minimum price changed to $<amount>` | General | the `min_min_price` floor; new value as written |
+| `Gap night minimum stays modified: ...` | General | min-stay rule for gap nights (`gap` rule type); new value as written |
+| `Custom <setting> modified: Rule #N (Custom), id: ..., start_date: ..., end_date: ...` (e.g. `Custom check-in/check-out modified`) | Date-scoped | dates from the line's `start_date`/`end_date` (ISO), or `affected_start_date`/`affected_end_date` |
+| `Check-in/check-out options modified: active=..., auto_adjust=...` | General | check-in/check-out switched on/off or auto-adjust changed; say which |
+| `Gap night pricing changed to <-N.N>% for a <N> day gap on <days>` and a following bare line `<-N.N>% for a <N> day gap on <days>` | General | custom gap-night pricing (`gap_night` type `CUS`): one rule per line; the bare continuation line belongs to the line above it, not an unclassified line |
+| `Seasonality: Custom`, `Day of week: Adjusted` (a setting name, a colon, a type name) | General | the setting's **type** changed (e.g. to Custom or Adjusted); the rule lines that follow in the same event carry the values |
+| `Auto Pricing disabled` (classify the matching switch-on line, likely `Auto Pricing enabled`, the same way) | General | automatic rate posting switched off/on. Always list it prominently: with posting off, later price changes may never have reached the channel, so read any pace change after it with that in mind |
+| `Length of Stay Pricing enabled` (and its switch-off counterpart) | General | length-of-stay pricing switched on/off; read with the discount lines in the same event |
 | Custom Rates lines — see Step 3 | — | — |
 
 ### Dial positions
@@ -88,7 +96,7 @@ This is the same net-action logic `MCP-custom-rate-attribution` uses (its Steps 
 
 **Latest-wins**: if the same (or overlapping) date range gets an "added" line more than once within the lookback window, use the most recent one as the effective change; use its timestamp as the booking cutoff. Track how many times that range was touched and surface the count as context (e.g. "edited 3× in the last 7 days") without trying to reconstruct the full history. **This same rule applies to any date-scoped `Settings changed` line too** (e.g. a "Date-specific minimum stays" range edited twice within minutes) — not just Custom Rates.
 
-**Rate type**: "Fixed rate added" → `fixed` (absolute $ per day, bypasses `minimum_price_rules_v3`, only floored by `min_min_price`). "Automated rate added" → `adjustment` (percentage multiplier on the Wheelhouse recommendation, also constrained by `minimum_price_rules_v3`). Carry this distinction into output since it affects how the value should be read.
+**Rate type**: "Fixed rate added" → `fixed` (absolute $ per day, bypasses `minimum_price_rules_v3`, only floored by `min_min_price`). "Automated rate added" → `adjustment` (percentage multiplier on the Wheelhouse recommendation, also constrained by `minimum_price_rules_v3`). In the changelog (`msg` and the structured `day_of_week` values, `unit: "percent"`) an adjustment is the **change from the recommendation**: `10.0` = +10%, `-15.0` = −15%. The custom-rates endpoints store the same rate as `110` / `85` (100 = no change), so don't mix the two scales (verified 2026-12-15). Carry this distinction into output since it affects how the value should be read.
 
 **Display merge**: when one event yields several "added" lines with the same value (same rate type, same adjustment/fixed amount, same day-of-week pattern), report them as a single change spanning the union of their date ranges rather than as separate rows. Keep the underlying reservation join per sub-range — the merge is a reporting convenience, not a change to the matching logic.
 
