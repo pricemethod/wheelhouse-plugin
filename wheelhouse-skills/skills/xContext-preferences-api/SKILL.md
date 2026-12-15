@@ -47,7 +47,7 @@ Every call needs `listing_id` **and** `channel` together, sourced from a prior `
 |---|---|---|
 | Pricing Engine | Base price | `base_price`, `base_price_adjustment` |
 | Pricing Engine | Seasonality | `seasonality_adjustment` |
-| Pricing Engine | Day of week | `day_of_week` |
+| Pricing Engine | Day of week | `day_of_week` (see "`day_of_week` types") |
 | Pricing Engine | Last minute | `last_minute_discount` |
 | Pricing Engine | Far future | `far_future_premium` |
 | Pricing Engine | Gaps & Adjacencies (pricing) | `gap_night` — pricing-only, distinct from the `gap`/`adjacency` rule *types* under Minimum Stays |
@@ -56,12 +56,12 @@ Every call needs `listing_id` **and** `channel` together, sourced from a prior `
 | Limits | Maximum prices | `maximum_price_rules_v3` |
 | Limits | Minimum prices | `minimum_price_rules_v3`, `min_min_price` (absolute floor) |
 | Operations | Minimum stays | `minimum_stay_rules_v3`, `min_min_stay` (absolute floor), `min_stays_enabled` |
-| Operations | Length of stay pricing | `long_term_discounts`, `weekly_discount`, `monthly_discount` |
+| Operations | Length of stay pricing | `long_term_discounts`, `weekly_discount`, `monthly_discount` — **sign depends on the listing**, see "Length-of-stay discount sign" |
 | Calendar Pacing | Occupancy pacing | `occupancy_pacing` |
 | Configuration | Events & Seasons | `custom_date_ranges` — see xContext-events-seasons-api before writing here |
-| (top-level) | Check-in/check-out | `checkin_checkout` (`check_in_rules`, `check_out_rules`) |
+| (top-level) | Check-in/check-out | `checkin_checkout` (`active`, `auto_adjust`, `check_in_rules`, `check_out_rules`) — **the whole object is replaced**, see Fetch-then-merge |
 | (top-level) | Automatic rate posting | `automatic_rate_posting_enabled` |
-| (top-level) | Price model | `price_model` — pass through explicitly, never switch a listing's active model unless the client asks |
+| (read option) | Price model | `price_model` / `price_model_id` — **not a stored preference**, only a parameter on preview and recommendation reads. Omit both by default (that prices with the listing's active model, which is what posts). `current` means the model a listing gets without a pick of its own and can differ from its active model. For a specific model, list `GET /price_models` and pass `price_model_id`; `price_model=opt_in` returns `400` when several opt-in models exist. A script can't switch a listing's model: that's done in the Wheelhouse app. |
 
 ## Rule-array shapes (identical to xContext-preferences, reproduced here)
 
@@ -83,6 +83,21 @@ Per-type shape a script must build correctly:
 - `gap` (minimum-stay/long-term-discount only): `{type, gap_enabled: true (required literal), days_before?, days_after?, gap_flexibility?, value?}`. Orphan gap nights only.
 
 `day_of_week_values`/`day_of_week_adjustments` are always length 7; a `null` entry falls through to the next-lower-precedence rule for that day, not zero. **`priority` is read-only everywhere** — never generate or set it; the server assigns it from `type` and ignores any submitted value.
+
+### `day_of_week` types (identical to xContext-preferences)
+
+- `REC` is the market's day-of-week pattern; `CON`/`AGG` adjust it. Sent without `rules`, `CON`/`AGG` store the matching preset rule.
+- `ADJ` keeps the market's pattern and multiplies your `rules` on top (`1.1` = 10% higher). `CUS` **replaces** the market's pattern with your `rules`.
+- Generate `ADJ` when the client wants to raise or lower specific days; `CUS` only when they explicitly want to drop the market pattern (say so in the dry-run). Never change a fetched `type` unless asked: a listing saved as `CUS` before `ADJ` existed reads back as `ADJ`.
+- `seasonality_adjustment` also has `ADJ` and `CUS`; `last_minute_discount` / `far_future_premium` apply rules only under `CUS`.
+
+### Length-of-stay discount sign (identical to xContext-preferences)
+
+Read `supported_settings.long_term_discount_type` before generating `weekly_discount`, `monthly_discount` or `long_term_discounts.rules` values:
+- `simple`: 0–100, positive = discount.
+- `complex`: **signed** — `-10` = 10% discount, `10` = 10% **premium**. Write a discount as a negative number.
+- `rules`: may be signed; the API doesn't say which. If any stored value is negative, treat it as signed; otherwise stop and ask the client to confirm in the Wheelhouse app.
+- The dry-run diff states each value in words ("10% discount on 7+ nights" / "10% premium"), never as a bare number.
 
 ## Rule hierarchy (identical to xContext-preferences, reproduced here — get this wrong and a script writes a rule that's silently shadowed or silently shadows something the client relies on)
 
@@ -106,7 +121,7 @@ Per-type shape a script must build correctly:
 Not every channel (PMS/integration connection) supports every setting. A setting the channel can't act on is **silently discarded on write — the request still returns success.**
 
 - **Before generating a write:** check `supported_settings` (`{checkin_checkout, min_stays, long_term_discounts, long_term_discount_type}`) on the fetched listing/preferences object. A `false` value means the write would be dropped even though it succeeds — the dry-run diff must flag this explicitly for any in-scope setting rather than proceeding silently.
-- **After any real write:** check the response's `warnings` array (present, possibly empty, on every response — no null check needed). Each entry names the setting that wasn't applied and why (`not_supported_by_channel` or `partially_supported_by_channel`). Print this and treat a non-empty result as a partial-failure condition worth a non-zero exit or an explicit log flag, not something a `200` status silently absorbs.
+- **After any real write:** check the response's `warnings` array (present, possibly empty, on every response — no null check needed). Each entry names the setting that wasn't applied and why (`not_supported_by_channel`, `partially_supported_by_channel`, or `not_supported_for_multi_unit` — that last one means the setting **was stored** but has no effect on a multi-unit listing, e.g. `gap_night`). Print this and treat a non-empty result as a partial-failure condition worth a non-zero exit or an explicit log flag, not something a `200` status silently absorbs.
 
 ## Rate limiting (script-specific concerns) — read the ceiling live, never hardcode it
 
@@ -120,12 +135,16 @@ The request-rate ceiling has already changed once (an earlier 20/min raised to t
 
 ## Fetch-then-merge in script form
 
-Same rule as xContext-preferences: any rule-array field (`minimum_price_rules_v3`, `maximum_price_rules_v3`, `minimum_stay_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`, `custom_date_ranges`, and the arrays nested in `checkin_checkout`/`day_of_week`/`last_minute_discount`/`far_future_premium`/`seasonality_adjustment`/`long_term_discounts`) is **fully replaced** on `PUT`, never merged server-side. A script must:
+Same rule as xContext-preferences: any rule-array field (`minimum_price_rules_v3`, `maximum_price_rules_v3`, `minimum_stay_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`, `custom_date_ranges`, and the arrays nested in `day_of_week`/`last_minute_discount`/`far_future_premium`/`seasonality_adjustment`/`long_term_discounts`) is **fully replaced** on `PUT`, never merged server-side. A script must:
 
 1. `GET` current preferences.
 2. Build the new array in memory: existing rules the client wants to keep, plus the new/changed rule(s), minus any the client explicitly wants removed.
 3. Diff *that assembled array* against the current one when printing the dry-run output — a client reviewing the diff needs to see "rule X unchanged, rule Y added, rule Z would be dropped if you don't keep it," not just "array replaced."
 4. Never assemble a rule-array write from only the new rule — this is the single most common way an unattended script silently deletes a client's existing rules, and it's worse here than in the interactive skill because there's no confirmation step to catch it before it posts.
+
+**`checkin_checkout` is replaced as a whole object.** When it's in scope, send the full fetched object — `active`, `auto_adjust`, `check_in_rules` and `check_out_rules` — with the change applied, and show all four keys in the dry-run. A body missing either rules array is rejected (`400`); an omitted `active` is stored as `false`, silently switching check-in/check-out off. An empty `check_out_rules` means check-out is unrestricted.
+
+**`day_of_week` and `gap_night`:** include them only when the client is changing them. If `day_of_week` is in scope and the fetched object is `CON`/`AGG` with empty or null `rules`, sending it stores the preset rule and can change prices: call `POST /preferences/{id}/preview` and print the price change in the dry-run.
 
 **Build the request body as a plain dict/JSON object, never from a generated client or model class.** The OpenAPI PUT body declares defaults — `[]` for every rule array (`minimum_stay_rules_v3`, `minimum_price_rules_v3`, `maximum_price_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`, `custom_date_ranges`), `0` for `min_min_price`, `min_min_stay`, `weekly_discount`, `monthly_discount`, and empty objects for `long_term_discounts` and `occupancy_pacing`. Clients generated from that schema (openapi-generator, pydantic models, etc.) often serialize those defaults for fields you never set, which would replace stored rule arrays with empty ones and zero the floors. So the body must contain **only the keys being changed** — each rule-array key carrying its full merged array from steps 1–2 — and nothing else. The dry-run must print **the exact JSON body that will be sent** (per listing for a batch), not just the human-readable diff, so the client can see no unintended key is in it; `--apply` re-prints that same body immediately before the request.
 

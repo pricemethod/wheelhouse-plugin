@@ -36,7 +36,7 @@ Guidance for Wheelhouse's Events & Seasons system: the named date-range definiti
 - Top-level rule arrays: `minimum_price_rules_v3`, `maximum_price_rules_v3`, `minimum_stay_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`
 - `checkin_checkout.check_in_rules`, `checkin_checkout.check_out_rules`
 - `long_term_discounts.rules` (an object keyed by length-of-stay threshold, e.g. `"7"`, `"28"` — scan every key's array), plus the deprecated `long_term_discounts.weekly_rules` / `long_term_discounts.monthly_rules`
-- Nested `.rules` arrays under `last_minute_discount`, `far_future_premium`, `seasonality_adjustment`, and `day_of_week` (these are used when that object's `type` is `"CUS"`)
+- Nested `.rules` arrays under `last_minute_discount`, `far_future_premium`, `seasonality_adjustment`, and `day_of_week` (rules apply under `type` `"ADJ"` or `"CUS"` for `day_of_week` and `seasonality_adjustment`, and under `"CUS"` for the other two; on an `ADJ` listing these rules are live, so migrate them like any other)
 
 **id sharing:** each listing stores its own copy of every Event or Season it belongs to, and entries for the same event/season **share the same `id` across listings — that shared `id` is what links them as one Event/Season and enables bulk adjustments in the Wheelhouse UI** (confirmed in the API spec). If a listing's entry is written with a new or changed `id` (including a blank-id rewrite, which mints a new one), that listing's entry is **no longer linked** to the others and will not be included in future UI bulk edits of the original Event or Season. Rules referencing an id are always listing-scoped, even when the `custom_date_ranges` id is shared.
 
