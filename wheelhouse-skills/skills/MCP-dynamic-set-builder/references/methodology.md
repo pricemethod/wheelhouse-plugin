@@ -52,8 +52,15 @@ minimum. Known includes (`pinned`) skip all of these except the exclude
 list but are still scored and labeled.
 
 - **Own listings:** the numeric ID in the candidate URL matches a value in
-  the user's `rmGetListings` `channel_ids`, or `owner_name` matches a host
-  name the user gave.
+  the user's `rmGetListings` `channel_ids` (or an OTA link or ID the user
+  gave), or `owner_name` matches a host name the user gave. PMS-connected
+  listings often have no Airbnb or Vrbo ID in `channel_ids`, so this gate
+  can miss them; SKILL.md Step 2 asks the user for their OTA links then.
+- **Possibly own (flag, not a gate):** a candidate whose normalized title
+  equals, contains or is contained in (12+ characters) one of the user's
+  own titles or nicknames, or shares 80% or more of its words with one, is
+  kept but marked `possibly_own` and sorted below every other row. A
+  complex-name match would otherwise rank the user's own unit first.
 - **Type mismatch:** candidate class differs from the example's class and
   is not `other`. Exception: when the example is an apartment and the title
   names the complex, `hotel` is kept at half type credit. Managed condos on
@@ -117,8 +124,8 @@ any other mix the user wants.
 **Cross-listings** are flagged, not scored: rows whose normalized titles
 match exactly get an "Also on ..." label. The same unit often appears on
 Airbnb, Vrbo and Booking.com; picking all copies weights that unit 2-3x.
-Titles that differ slightly ("Beautiful Lakeview Condo ... 1027" vs
-"Lakeview Condo ... 1027") are not caught; unit numbers in titles are the
+Titles that differ slightly ("Sunny Harbor Loft ... 204" vs
+"Harbor Loft ... 204", an invented example) are not caught; unit numbers in titles are the
 best manual tell.
 
 All cut-offs are asked of the user every run (SKILL.md question 11) and

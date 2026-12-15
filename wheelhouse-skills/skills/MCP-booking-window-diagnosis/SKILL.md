@@ -55,6 +55,7 @@ The blocks below assume the Wheelhouse MCP's code-execution tool (named `execute
 - `wheelhouse_rmGetReservations` `date_filter_type=stay_date`, start = first day of prior-year period - 30 days, end = last day of the trailing period, `per_page=100`, paginate until a page returns < 100.
 - `wheelhouse_rmGetPriceCalendar` over the trailing 12 months (blocked = `is_available` false AND `is_booked` false).
 - `wheelhouse_rmGetFlags`.
+- **Currency check (2 calls, only when needed).** Reservations are in the listing's currency (`currency` on each reservation); market `adr_w_fees` is in the market's currency (`currency` on the time-series response). If they differ, call `wheelhouse_rmGetPriceRecommendations` once without and once with `currency` = the market's currency and use the ratio of the summed `data` prices as the exchange rate (one night is too coarse: prices are whole units). If no rate comes back (for example a `422`), skip Check 4 and every price-based verdict, and say why.
 - `wheelhouse_rmGetMarketTimeSeries` - ONE metric per call (multi-metric requests return only the last metric). One call each for `adr_w_fees`, `occupancy_adjusted`, `lead_time`, each covering prior-year start through trailing end (24 months in one call works). Params: `market_id`, `bedrooms`, `performance=high`.
 
 **Block B - market booking-window shares (12 calls)**
@@ -88,7 +89,7 @@ Same test on the summed segment shares. Add "low confidence" when segment bookin
 ```
 index = sum(listing ADR+fees revenue) / sum(market adr_w_fees for the same stay nights x nights) - 1
 ```
-Market `adr_w_fees` per stay date from Block A, averaged over each booking's nights. Show as +/-% vs market.
+Market `adr_w_fees` per stay date from Block A, averaged over each booking's nights. Show as +/-% vs market. **Both sides must be in the same currency:** when the listing's and market's currencies differ, convert the listing's ADR+fees revenue with the rate from Block A's currency check before computing the index, and state both currencies and the rate under the table. Never compute the index on unconverted numbers: a listing priced in a stronger currency than its market reads as far below market and would wrongly trigger verdict 3 ("raise prices").
 - Window price = bookings in the 30-59 window over the trailing 12 months.
 - Monthly price (standout table) = all bookings arriving that month, labeled as such (most weak months have no 30-59 bookings to price).
 - Caveat to keep: past-date market ADR is FINAL (all bookings for that night), not as of booking time. Comparing windows to each other cancels most of that bias.
@@ -136,6 +137,8 @@ From Block A: say in one line if `automatic_rate_posting_enabled` is false, or `
 3. **Listing occupancy >= market in most months while priced below market** -> "Sells out early at below-market prices; raise prices for bookings made 60+ days ahead in [months]."
 4. **Review flag that lines up in time with the drop** -> "Reviews likely contributing since [month]."
 5. Otherwise -> "Listing-specific, not price or market: check visibility, settings and posting." Mention any Check 8 flags.
+
+Verdicts 2 and 3 need a valid Check 4 price index. If the price comparison was skipped for currency, skip them and say "price vs market not compared (listing in <X>, market in <Y>, no exchange rate)".
 
 Seasonal split is allowed: e.g. verdict 3 for Oct-May and verdict 5 for Jun-Sep.
 
@@ -186,6 +189,7 @@ After the output, ask once:
 - Segment month with zero bookings: show "-".
 - Multi-unit listings: group the price calendar by `unit_number` before counting blocked nights.
 - Mixed currencies in a segment: shares are unitless, so they are fine; skip segment price comparisons.
+- Listing currency differs from the market's: convert per Block A's currency check, or skip Check 4 and verdicts 2-3 when no rate is available.
 
 ## Feedback to Wheelhouse
 

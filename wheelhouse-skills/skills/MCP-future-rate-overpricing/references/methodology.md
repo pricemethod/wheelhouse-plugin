@@ -4,7 +4,9 @@ Detailed calculation logic for the per-month, per-bucket comparison described in
 
 ## Per-night rollup (Step 2)
 
-`GetReservations` returns `nightly_subtotal` as the **total** for the stay, not a per-night figure, and does not break out which portion of that total applied to which specific night. The correct approach:
+First, drop stays of 28+ nights from the baseline (SKILL.md Step 2) and report them separately.
+
+`wheelhouse_rmGetReservations` with `include_nightly_rates=true` adds `nightly_rates` to each reservation. When it is populated, use those per-night values directly for the WE/WD split. It can be null (seen on a PMS-connected listing in a read-only test), and then only `nightly_subtotal`, the **total** for the stay, is available. In that case:
 
 1. `nights = (end_date − start_date)` in days.
 2. `avg_nightly_rate = nightly_subtotal ÷ nights`.
@@ -12,7 +14,7 @@ Detailed calculation logic for the per-month, per-bucket comparison described in
 4. Add `avg_nightly_rate` to the running revenue total for each bucket the stay touches, once per night in that bucket. A 4-night stay with 2 WD nights and 2 WE nights contributes `2 × avg_nightly_rate` to WD revenue and `2 × avg_nightly_rate` to WE revenue.
 5. Bucket ADR = (summed revenue for the bucket) ÷ (summed nights for the bucket), across all qualifying reservations in the month.
 
-This is a deliberate approximation — the endpoint doesn't expose true intra-stay nightly variation — and is the same principle already established for per-night rollup in `price-drop-pickup-analysis`.
+This is a deliberate approximation for reservations without `nightly_rates`; say in the output how many stays used it.
 
 ## Historical occupancy (Step 2)
 

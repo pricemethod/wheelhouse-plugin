@@ -20,6 +20,9 @@ Check Airbnb's current terms before relying on the 20% figure and the 3-booking 
 
 - Scaling: scaled = int(value x UPLIFT + 0.5) (round half up to whole currency units).
 - Airbnb match: `source_name` contains "airbnb", case-insensitive. This is an expected value, not confirmed against the API docs: check it against the distinct `source_name` values the report lists (step 3) before the first APPLY run. Cancelled reservations COUNT toward the threshold (Airbnb's promotion is generally tied to bookings received; confirm against Airbnb's current terms). Count every reservation returned for the listing, all pages (per_page 100, increment page until fewer than 100 come back).
+- Unlabeled reservations: some PMS connections send `source_name` = `nodata` (or empty/null) for some or all reservations.
+  - If at least one of the listing's reservations carries an OTA source (any non-empty value other than `nodata`), the connection does classify bookings, so a `nodata` reservation is a real booking that did not come from an OTA. Do NOT count it as Airbnb.
+  - If none of the listing's reservations carries a source (every one is `nodata`/empty), the connection does not classify bookings and the Airbnb count cannot be known. Report the listing as `WAITING (source unknown, n unlabeled)`; once the unlabeled count reaches THRESHOLD, FLAG it for the user to decide on the revert instead of waiting silently. Never revert on unlabeled reservations alone, and never apply a guessed count.
 - Note categories: every note this job writes uses category ["base_price","minimum_price"]. No start/end dates.
 - NOTES ARE NEVER ARCHIVED OR DELETED by this job. They stay active and visible in Wheelhouse as a permanent record.
 - Two kinds of notes are written on each listing:
@@ -57,8 +60,8 @@ The base rate is managed as a FIXED base_price both when applying and when rever
    - A note whose description starts with `NLU-LEDGER ` AND status active -> LIVE uplift
    - Otherwise, any note starting `NLU-LEDGER-REVERTED ` or an archived note starting `NLU-LEDGER` -> previously reverted
    - No ledger note of either kind -> APPLY candidate
-   Then: no ledger -> APPLY candidate; previously reverted and no LIVE note (tag has come back) -> FLAG for the user, do not apply; LIVE with Airbnb count < THRESHOLD -> WAITING (report n of THRESHOLD); LIVE with Airbnb count >= THRESHOLD -> REVERT candidate.
-3. Report the distinct source_name values seen across the listing's reservations (so the Airbnb string can be verified).
+   Then: no ledger -> APPLY candidate; previously reverted and no LIVE note (tag has come back) -> FLAG for the user, do not apply; LIVE with no source labels on any reservation -> WAITING (source unknown), or FLAG once the unlabeled count reaches THRESHOLD (see Settings); LIVE with Airbnb count < THRESHOLD -> WAITING (report n of THRESHOLD); LIVE with Airbnb count >= THRESHOLD -> REVERT candidate.
+3. Report the distinct source_name values seen across the listing's reservations, with a count for each, including `nodata`/empty (so the Airbnb string and the unlabeled share can be checked).
 
 ## Apply (listing has no ledger note)
 Minimums: for every rule in minimum_price_rules_v3, scale `value` when not null, and scale every non-null entry of `day_of_week_values` (leave nulls as null). Keep all other rule fields as fetched.
@@ -86,6 +89,7 @@ Per listing: title, id, action (APPLIED / WAITING n of 3 / REVERTED / FLAGGED / 
 - If someone removes the tag by hand while the uplift is live, the listing leaves the segment and the uplift will not auto-revert. Remind the user in reports to revert by hand or re-tag in that case.
 - While the fixed base is in place the listing does not follow Wheelhouse's recommended base; this is intended, and it stays fixed after revert.
 - The Airbnb source_name string is an assumption until confirmed from a report on a real Airbnb listing.
+- Listings on a connection that sends no source labels can't be counted automatically: the job flags them rather than reverting, and the user decides.
 - Do not edit or delete a LIVE ledger note by hand: the job cannot undo that listing's uplift without it.
 
 ## Feedback to Wheelhouse

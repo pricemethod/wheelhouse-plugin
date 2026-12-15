@@ -42,8 +42,9 @@ For each listing in scope:
 1. **Reservations, current side and STLY side** — `wheelhouse_rmGetReservations` with `date_filter_type=stay_date`, the fetch windows from `pacing-calculations.md` §3 (30-day lookback, paginated to exhaustion). Filter client-side per the status rules in `pacing-calculations.md` §3: current side keeps `status == "Accepted"` only; STLY side keeps rows with `booked_at ≤ stly_cutoff_date` that were either `Accepted` or `Canceled` with `canceled_at > stly_cutoff_date` (they were on the books at the cutoff). **Always compute Nights Booked, Revenue (Rent/Gross), ADR (Rent/Gross), and Occupancy (Unadjusted) together from this one fetch, regardless of which single KPI the user named** — they're all derived from the same rows (ADR is just Revenue ÷ Nights), so there is zero marginal API cost to having all four ready. Never re-fetch reservations to "just get ADR" or "just get nights" — that duplicates the expensive part of the call for no benefit.
 2. **Price calendar, current side and STLY side** (skip if `include_adjusted_occupancy: false`) — `wheelhouse_rmGetPriceCalendar` over the exact target window per §6 of the calculations reference. Group by `unit_number` for multi-unit listings.
 3. Pro-rate reservations across period boundaries (§4), compute all metrics and their variances (§5), compute Adjusted Occupancy (§6).
-4. Derive `pace_signal` per period from ADR (Rent) × Occupancy (Adjusted) using the dead-band table in `pace-signal-guide.md`.
-5. If a listing has no STLY data (new listing, no prior-year reservations), mark `stly_available: false` and carry it through — don't drop it from current-year totals, but exclude it from variance/signal math and call it out by name in the output.
+4. Derive `pace_signal` per period from ADR (Rent) × Occupancy (Adjusted) using the dead-band table in `pace-signal-guide.md`. A period with 0 nights booked now but STLY bookings is `behind_pace_zero_booked` (checked before `no_stly`; current ADR is `null` there, but the period is as far behind as it can be, not missing data).
+5. Check each period's blocked nights, current vs STLY, and add the blocked-night warning from `pacing-calculations.md` §6 when they differ by 5+ nights and 20%+ of the period.
+6. If a listing has no STLY data (new listing, no prior-year reservations), mark `stly_available: false` and carry it through — don't drop it from current-year totals, but exclude it from variance/signal math and call it out by name in the output.
 
 **Batching for multi-listing scope:** process in batches of ~5 listings, pausing so the running total stays under 60 requests/minute; on `429`, wait the `Retry-After` seconds if present, otherwise back off exponentially (1s → 2s → 4s → … capped at 60s, ±10–20% jitter), up to 3 retries, then record the listing in `fetch_errors` and continue with the rest.
 
@@ -91,6 +92,8 @@ Sort chronologically. Bold the total row. Use the icon legend from `pace-signal-
 
 **Listings without STLY (segment scope only):** list them by name in their own short block so the user knows they're in current totals but out of the variance math.
 
+**Blocked-night warning (only when it fires):** one line per affected period, per `pacing-calculations.md` §6, pointing the reader to Occupancy (Unadjusted) and Nights Booked in the same table.
+
 **Data-quality counts (only when non-zero):** one short line stating `stly_rows_undated` (STLY-side rows dropped for null `booked_at`) and the number of fee-incomplete rows (null `total_price`, so Revenue (+ Fees) fell back to `nightly_subtotal + extra_guest + extras` — see `pacing-calculations.md` §4).
 
 **Follow-up offer (segment scope, when `include_listing_detail` wasn't requested):** if any period came back non-neutral, offer a per-listing breakdown for that period, sorted by ADR pace per `pacing-calculations.md` §7.8.
@@ -114,7 +117,7 @@ State whichever defaults you're using in the summary if the user didn't specify 
 
 ## Edge cases
 
-- **Listing/segment with zero reservations in range:** return zeros for all metrics, don't omit it from output.
+- **Listing/segment with zero reservations in range:** return zeros for all metrics, don't omit it from output. If STLY had bookings for the period, the signal is `behind_pace_zero_booked`, not `no_stly`; keep the Nights Booked, Occupancy and Revenue variances in the table.
 - **`stly_value == 0`, `current_value > 0`:** variance % is `null` (not meaningful, not zero) — see the guard in `pacing-calculations.md` §5.
 - **Multi-unit listings:** both `GetReservations` (implicitly, via the listing's units) and `GetPriceCalendar` need `unit_number` grouping — never sum across units as if they were one calendar.
 - **Currency mismatch across a segment:** group and report separately per currency (§7 of the calculations reference); never sum raw amounts across currencies.

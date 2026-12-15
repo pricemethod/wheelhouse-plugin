@@ -33,6 +33,7 @@ Instructions for anyone (human or AI agent) **working on this repository**. They
 
 - **Layout:** one folder per skill under `<plugin>/skills/<skill-name>/`, containing `SKILL.md` (YAML frontmatter with `name` and `description`), optional `references/` for long material, and optional `scripts/` for code.
 - **`description` frontmatter drives routing.** Keep it accurate: say what the skill does, when to trigger it, and when to use a sibling instead.
+- **Frontmatter that breaks installs:** the Claude app refuses a plugin if any `description` is over **1,024 characters** (`claude plugin validate` does not catch this), so keep each under 1,000. Wrap a `description` in double quotes whenever it contains `: ` or ` #`, which an unquoted YAML value cannot hold. `scripts/check-plugins.js` checks both.
 - **Hand-offs** must name skills that exist in this repo, by their exact name (e.g. `MCP-stly-pacing-calculations`, `xContext-custom-rates`). Check with a search before committing.
 - **Tool names:** use full MCP tool names (`wheelhouse_rmGetReservations`, not `GetReservations`).
 - **Write safety, MCP skills:** fetch current state first, show the client exactly what will change (and any existing values it replaces, splits or removes), and write only after explicit confirmation. Preference rule arrays are fully replaced on write, so always fetch, merge, then write.
@@ -47,9 +48,11 @@ Instructions for anyone (human or AI agent) **working on this repository**. They
   - `channel=wheelhouse` with a Wheelhouse listing ID
   - Hidden listings (`is_hidden`) are still returned with `exclude_inactive=true`
   - Multi-unit listings return one row per `unit_number`
+- **Shared code copies:** skills load only their own folder, so code several skills share is copied into each one between marker comments (for example the `# --- HOLIDAYS START` block in `MCP-future-rate-overpricing`, `MCP-market-event-demand-report` and `MCP-event-timeline-market-report`). Edit every copy together; the check script fails if they differ.
+- **Currency:** any comparison of listing amounts (calendar, recommendations, reservations) with market, neighborhood or KPI amounts must compare `currency` first and convert or skip (see `xContext-market-data`, "Currency").
 - **Scripts:**
   - Python standard library unless a dependency is unavoidable.
-  - Read the API key from a file path, never from an argument or the chat.
+  - Read the API key from an environment variable or a key file, whichever fits where the customer runs the script (ask them); never from a command-line value or the chat, and never print it.
   - Honour `Retry-After`.
   - Test against a real account before release. Use read-only calls, or a `hypothetical` listing for writes.
 
@@ -69,6 +72,7 @@ Instructions for anyone (human or AI agent) **working on this repository**. They
    - the skills table in `wheelhouse-skills/SKILL.md` (and `references/write-skills-notes.md` for a write skill)
    - any skills that hand off to it
 3. **Check before committing:**
+   - run `node scripts/check-plugins.js` and fix every ERROR (description length and YAML, matching versions, valid JSON, hand-offs to real skills, tool names against the latest local API snapshot, shared holiday table copies, Python scripts compile)
    - search for references to removed or renamed skills
    - check for customer data and internal references (rules above)
    - confirm the manifests are valid JSON

@@ -37,9 +37,19 @@ The down-conversion is an approximation. It assumes comparable listings carry a 
 - **Taxes.** Taxes are excluded from all market data. Only reservation `total_price` includes them.
 - **Lead time.** Forward market occupancy is on-the-books. Compare at the same lead time, and never against last year's final results.
 - **Aggregation.** Weight when rolling up days: sum of booked nights ÷ sum of calendar nights, not an average of daily percentages.
-- **Currency.** Market and neighborhood data use the market's currency. Listing KPIs use the listing's currency. `GET /listings/kpis` ranks in market currency unless `currency` is passed.
+- **Currency.** Market and neighborhood data use the market's currency. Listing KPIs (rolling, periodic and bulk) are also in the market's currency, or the listing's own when it has no market. Price recommendations, base and minimum prices, custom rates, the price calendar and reservations are in the listing's currency. See "Currency" below before comparing any two of them.
 - **Freshness.** Report `updated_at`.
 - **MCP behavior (seen in testing).** A multi-value `metric[]` sent through the MCP has kept only the last value. Omit it to get all metrics, or call once per metric.
+
+## Currency
+
+A listing can be priced in one currency while its market reports in another (for example, a USD-priced listing in a market that reports in EUR or BRL). Comparing the raw numbers then makes the listing look far below or far above market for no real reason, and the conclusion can flip.
+
+1. **Compare currencies before amounts.** Read `currency` on every response you compare (price calendar rows, neighborhood pricing, market time series, KPIs, reservations). Only compare amounts in the same currency.
+2. **Per-listing KPI labels can be wrong.** In a read-only test (December 2026) on a listing priced in a different currency from its market, `wheelhouse_rmGetListingKpis` labeled its money values with the listing's currency, while `wheelhouse_rmGetBulkListingKpis` labeled the same values with the market's currency. The docs say the two read from the same store, so trust the bulk label (or pass `currency` to the bulk call) until the per-listing label is fixed.
+3. **Get the rate from Wheelhouse.** Call `wheelhouse_rmGetPriceRecommendations` once without `currency` and once with `currency` set to the other currency, then divide the sum of `data` prices over many dates (nightly prices are whole units, so one night is too coarse; the `base_price` ratio is a fallback). Tested read-only in December 2026: `currency` converts both `data` prices and `base_price`. `wheelhouse_rmGetBulkListingKpis` and `wheelhouse_rmGetSegmentAggregatedMetrics` also accept `currency`.
+4. **No rate, no comparison.** If no rate can be derived (for example a `422` because there is no exchange rate for that currency), stop and tell the user the comparison is skipped and why. Never compare across currencies on raw numbers.
+5. **Say what you did.** State both currencies and the rate used in the output.
 
 ## Definitions
 
@@ -94,6 +104,7 @@ In this skill, watch especially for:
 
 - A multi-value `metric[]` sent through the MCP that returns only the last metric (seen in testing, see above): `bug`, naming the MCP tool and the values sent. Send it once per session at most.
 - `fee_impact_calendar` values that contradict the listing's fee setting (for example, `source: setting` with a multiplier that doesn't match `total_fee_percentage`): `bug`.
+- A per-listing KPI `currency` that doesn't match `wheelhouse_rmGetBulkListingKpis` for the same listing (see "Currency"): `bug`.
 - One of the "Not yet confirmed" questions above decides the user's result and the docs don't answer it: `confusing_docs`, quoting the question.
 
 ## See also

@@ -64,6 +64,14 @@ are answered.
 Unattended and unable to ask: use the default segment, its dominant market and
 the next four months, and state all three assumptions at the top of the reply.
 
+**No segment, or just one listing?** A saved segment isn't required. If the
+user wants one listing (or a few they name), or the account has no segments,
+resolve them with `wheelhouse_rmGetListings`, take the market from their
+`market_id`, and use the Step 1 alternative below instead of the segment
+aggregate. Never create a segment to get here: `wheelhouse_rmPostSegments` is
+a write to the user's account that this read skill doesn't need. Label the
+line with the listing's name (or "N listings") instead of a segment name.
+
 ## Step 1 - the segment, month by month
 
 `wheelhouse_rmGetSegmentAggregatedMetrics`, through the MCP's `execute` tool.
@@ -94,6 +102,15 @@ Keep `booked` and `bookable` for every month. They go in the tooltip, and they
 are what tells a reader whether a low figure is a problem or three nights of
 noise.
 
+**Step 1 for one listing or a few named listings (no segment).** Read each
+listing's nights with `wheelhouse_rmGetPriceCalendar` (`listing_id` = its
+`wheelhouse_id`, `channel` = `"wheelhouse"`, one call per listing covering all
+the months) and roll them up per month: `booked` = rows with `is_booked`,
+`bookable` = booked + rows with `is_available` (blocked nights are left out,
+which makes it adjusted occupancy), `occ_adj = booked / bookable`. Test
+`is_booked` before `is_available`, and count every row of a multi-unit listing
+(one row per unit per date). Keep about 25 listings per `execute` block.
+
 ## Step 2 - the benchmark
 
 `wheelhouse_rmGetMarketTimeSeries` returns **daily** rows; aggregate to months
@@ -119,11 +136,12 @@ allm = await call_tool("wheelhouse_rmGetMarketTimeSeries",
 return {"updated_at": hi.get("updated_at"), "high": roll(hi), "whole": roll(allm)}
 ```
 
-**Do not pass the `metric` parameter.** Sending
-`metric=["occupancy_adjusted", ...]` returns rows containing only
-`nights_bookable` - the occupancy fields vanish, with no error. Omit `metric`
-entirely and take every field. If the market line comes back flat at zero, this
-is why.
+**Omit `metric`, or pass exactly one value.** The MCP keeps only the last value
+of an array parameter, with no error (checked live on 2026-12-15: a single
+`metric` returns that field, a list of two returns only the second). This
+roll-up needs both `occupancy_adjusted` and `nights_bookable`, so omit `metric`
+and take every field. If the market line comes back flat at zero, a `metric`
+list is the likely cause: only its last field came back.
 
 Weight each day by `nights_bookable`, never a plain mean of daily rates: market
 inventory moves day to day and an unweighted average quietly overweights thin
@@ -135,8 +153,9 @@ goes on the chart.
 
 Both calls fit one `execute` block for a four-to-six month window, which is the
 whole reason this skill is cheaper than the night-by-night heatmap. Watch the **30-second hard
-timeout** if the window is longer - split then. The sandbox has no standard
-library (any `import` raises) and `call_tool` may wrap results in
+timeout** if the window is longer - split then. The sandbox has basic
+standard-library modules (`asyncio`, `datetime`, `json`, `math`, `re`,
+`statistics`) but no third-party packages, and `call_tool` may wrap results in
 `{"result": ...}`.
 
 `bedrooms` and `property_type` are available if the user asks for a
@@ -239,7 +258,8 @@ stay, listing quality or a calendar opened late - offer
   two variables in the same block; check which one reached the page.
 - **`TimeoutError ... > 30s`** - too many calls in one `execute` block. Split
   it; don't retry unchanged.
-- **`ModuleNotFoundError`** - an `import` crept into an `execute` block.
+- **`ModuleNotFoundError`** - an import of a module the sandbox doesn't have
+  (anything beyond basic standard-library modules).
 - **Segment occupancy higher than the app shows** - check `occupancy` vs
   `occupancy_adjusted`. Adjusted excludes blocked nights and is the right
   like-for-like against the benchmark's `occupancy_adjusted`; mixing the two

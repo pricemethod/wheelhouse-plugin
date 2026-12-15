@@ -22,7 +22,9 @@ One market, one page:
    happened; clicking one adds an italic, dashed "Last year ’26" annotation with that
    edition’s own dates, occupancy, lift and ADR premium. Season-long events
    (stock shows, holiday markets) get a thin context bar along the top. Holidays
-   are marked under the axis because they explain last year's spikes. Each month
+   are marked under the axis because they explain last year's spikes: the US set
+   for US markets, Christmas and New Year for the other countries with a holiday
+   table, none elsewhere. Each month
    label carries last year's final occupancy and today's on-the-books figure.
    Hover or arrow keys give the night-by-night readout; Enter toggles the event
    under the crosshair. No summary text on the page.
@@ -73,13 +75,14 @@ if there is none, ask the user for the event list and past dates. In the chat re
 
 ## Step 2 - the block
 
-Fill CONFIG in `block_timeline.py` (`MARKET_ID`, `TODAY`, `EVENTS`) and run it as
+Fill CONFIG in `block_timeline.py` (`MARKET_ID`, `TODAY`, `COUNTRY`, `EVENTS`, and
+`EXTRA_HOLIDAY_NIGHTS` if any) and run it as
 one call to the Wheelhouse MCP's `execute` tool (its name carries your client's
 prefix, e.g. `mcp__wheelhouse__execute`; `call_tool` is already in scope inside it). One pull of about 3 years of daily rows (~6-8 s); it returns ~10 KB:
 `series` (364-day arrays: `occ`, `occ_ly`, `adr_ly`, `bookable`), `months`,
 `reference`, `events` (each edition carries its own `start`, `end`, `occ`,
 `base_occ`, `lift_pts`, `adr`, `adr_prem` for the last-year annotations), `unrated`,
-`context`. Last year here is final data for the date 364 days earlier, so it never
+`context`, `holiday_country`, `holiday_note`. Last year here is final data for the date 364 days earlier, so it never
 depends on early-access STLY.
 
 ## Step 3 - assemble report.json
@@ -90,7 +93,7 @@ The block's result plus:
 |---|---|
 | `market_name` | "Denver, CO" |
 | `sources_events` | One line: where event dates came from |
-| `caveats` | Short strings: holiday overlaps, shared nights, format changes |
+| `caveats` | Short strings: holiday overlaps, shared nights, format changes, and the block's `holiday_note` when it is not null |
 
 There is no summary on the page; the reading of the chart goes in the chat reply
 (see below). Last-year editions only appear on the chart when their dates + 364 days
@@ -119,6 +122,19 @@ ADR − 1; level = event-night occupancy − trailing-12-month average.
 `score = lift + 0.4 × premium% + 0.3 × level`; High ≥ 20, Mid ≥ 8. Event nights run
 from the night before day one to the night before the last day, and the bands on
 the chart cover those nights. Keep the two skills' constants in step if one changes.
+
+**Holidays by country.** Holiday nights are left out of every baseline. The block
+picks them by `COUNTRY`, the market's two-letter country code (the `country_code`
+you used with `wheelhouse_rmGetMarketReport`). Built-in national tables cover US,
+CA, MX, BR, GB, AU and IT (for example Thanksgiving and July 4th in the US,
+Carnival and Holy Week in Brazil); regional, city and school holidays are not in
+them. For any other country the block leaves no holiday out and returns
+`holiday_note`: copy it into `caveats`, and never substitute US dates. When the user
+names local holidays, or you know of one the table lacks, add those nights as ISO
+dates to `EXTRA_HOLIDAY_NIGHTS`.
+
+As in the sibling skill, a holiday that is the market's marquee event (New Year's
+Eve fireworks, Carnival) goes in `EVENTS` and is scored like any other event.
 
 ## Read it out in the chat
 

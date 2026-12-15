@@ -22,6 +22,16 @@ Call `wheelhouse_rmGetSegments`, show the real id / name list, let the user pick
 one. Ask for calendar months — one to four reads well. Worth mentioning: extra
 months are nearly free, extra listings cost one call each.
 
+**No segment, or just one listing?** A saved segment isn't required. If the
+user wants one listing (or a handful they name), or the account has no
+segments, skip `wheelhouse_rmGetSegments` and resolve the listing(s) with
+`wheelhouse_rmGetListings` instead: build `L` from those listing objects and
+run Steps 1-3 unchanged. One listing is a "segment" of one, so its bedroom
+mix is just its own bedroom group. Never create a segment to get here —
+`wheelhouse_rmPostSegments` is a write to the user's account that this read
+skill doesn't need. With one listing every night is 0% or 100% booked, so
+say that cells read as "booked or not" against the market, not as a share.
+
 ## Cap: 75 listings
 
 Count the segment before pulling anything.
@@ -51,6 +61,8 @@ SEG, START, END = 12345, "2026-09-01", "2026-09-30"   # example values
 r = await call_tool("wheelhouse_rmGetSegmentListings",
                     {"segment_id": SEG, "exclude_inactive": True, "per_page": 100})
 L = r["result"] if isinstance(r, dict) and "result" in r else r
+hidden = sum(1 for x in L if x.get("is_hidden"))
+L = [x for x in L if not x.get("is_hidden")]   # hidden listings are still returned; leave them out
 
 mix, markets = {}, {}          # bedroom counts -> benchmark weights (mapped to market groups in step 2)
 for x in L:
@@ -60,10 +72,9 @@ for x in L:
 
 day, fails = {}, []
 for x in L:                                    # ~25 listings per block
-    ch = x.get("channel") or list(x["channel_ids"].keys())[0]
-    try:
+    try:                                       # Wheelhouse id + channel "wheelhouse" works on every channel
         c = await call_tool("wheelhouse_rmGetPriceCalendar",
-              {"listing_id": str(x["id"]), "channel": ch,
+              {"listing_id": str(x["wheelhouse_id"]), "channel": "wheelhouse",
                "start_date": START, "end_date": END})
         nights = c["result"] if isinstance(c, dict) and "result" in c else c
     except Exception as e:
@@ -74,12 +85,13 @@ for x in L:                                    # ~25 listings per block
         elif n.get("is_available"): d["av"] += 1
         else:                       d["bl"] += 1
 
-return {"n": len(L), "mix": mix, "markets": markets, "fails": fails, "counts": day}
+return {"n": len(L), "hidden_skipped": hidden, "mix": mix, "markets": markets, "fails": fails, "counts": day}
 ```
 
-Three things that will bite otherwise: the sandbox has **no standard library**
-(any `import` raises), `call_tool` wraps results in `{"result": ...}`, and a
-block **hard-times-out at 30 seconds** — hence ~25 listings each, continued
+Three things that will bite otherwise: the sandbox has only basic
+standard-library modules (`asyncio`, `datetime`, `json`, `math`, `re`,
+`statistics`; no third-party packages), `call_tool` wraps results in
+`{"result": ...}`, and a block **hard-times-out at 30 seconds** — hence ~25 listings each, continued
 across blocks for a bigger segment. Never parallelise; the API allows 60
 requests/minute and concurrency just hits the ceiling sooner.
 
@@ -93,6 +105,10 @@ availability first inflates occupancy.
 
 A multi-unit listing returns one row per unit per date; count every row, don't
 de-duplicate by date.
+
+**Hidden listings** (`is_hidden`) are still returned with `exclude_inactive`,
+so the block drops them and reports `hidden_skipped`; mention the count if it
+isn't zero. Include them only if the user asks.
 
 Only one page is read above (`per_page` 100). For a bigger segment, keep paging
 until a page returns fewer than `per_page` items before counting.
@@ -116,9 +132,11 @@ Then call `wheelhouse_rmGetMarketTimeSeries` once per bedroom group present in
 the segment and read `occupancy_adjusted` from each daily row. This is the
 whole-market series, not a neighborhood one — don't relabel it.
 
-Omit the `metric` parameter and take every field. One live run found that
-passing `metric` returned rows without the occupancy fields and no error. If
-you do pass it and the occupancy fields are missing, that is why.
+Pass `metric` as **one** value (`"occupancy_adjusted"`) or omit it to get every
+field. Never pass two or more: the MCP keeps only the last value of an array
+parameter, without an error, so `["occupancy", "occupancy_adjusted"]` comes
+back with `occupancy_adjusted` only (checked live on 2026-12-15). That is what
+an earlier "occupancy fields missing" result was.
 
 These calls have taken about **7 seconds each** in testing, so only 2–3 fit per block — five in
 one block times out. Split across two blocks and return the raw daily series.
@@ -238,11 +256,14 @@ writing the page.
 
 ## When it comes back wrong
 
-- `ModuleNotFoundError` → an import crept into an `execute` block.
+- `ModuleNotFoundError` → an import of a module the sandbox doesn't have
+  (anything beyond basic standard-library modules).
 - `TimeoutError ... > 30s` → too many calls in one block. Cut it, don't retry.
 - `400 bedrooms does not have a valid value` → use a group returned by
   `wheelhouse_rmGetMarketBedroomGroups` for that market.
-- Occupancy fields missing from market rows → `metric` was passed; omit it.
+- Occupancy fields missing from market rows → `metric` was passed with several
+  values (only the last is kept) or without `occupancy_adjusted`; pass that one
+  value or omit `metric`.
 - Every cell green → missing benchmark treated as zero, or weights not
   renormalised after dropping a bucket.
 - Every cell empty → benchmark returned nothing; check Pro coverage.

@@ -159,6 +159,15 @@ Occupancy (Adjusted)   = Nights (Booked) ÷ Nights (Bookable)
 
 **Caveat to disclose to the user:** unlike the reservations-based booked-nights comparison (which uses a strict `booked_at ≤ cutoff` filter to reconstruct the exact on-the-books position a year ago), the STLY blocked-night count reflects however that calendar day *ultimately* settled — not necessarily its blocked state as of the STLY cutoff date specifically. In practice this is a minor caveat (owner holds are usually set well in advance and rarely revised after the fact), but it means Adjusted Occupancy's STLY comparison is a slightly looser apples-to-apples match than the Nights Booked / Revenue / ADR comparison.
 
+**Blocked-night mismatch warning.** Blocked nights can swing Adjusted Occupancy far from what Nights Booked says. Example pattern: 11 nights booked now vs 7 at STLY (+57%), but last year's period ended with 19 blocked nights, so STLY Adjusted Occupancy is 7 ÷ 12 and the variance reads as a large drop. Blocked nights are not always owner holds: stays booked on a channel that only syncs by iCal often show up as blocked, so some "blocked" nights may be paid stays. Per period (and per listing in a segment), compare `blocked_days` current vs STLY:
+
+```
+blocked_diff = |blocked_days_current − blocked_days_stly|
+warn when blocked_diff >= 5 nights AND blocked_diff >= 20% of the period's calendar nights
+```
+
+Both conditions are needed so a short period with a 2-night swing, or a long one with a small relative swing, doesn't trigger it. When it fires, add one line under the table: the two blocked counts, that Adjusted Occupancy variance is driven by the blocked-night difference, that blocked nights may include stays from iCal-only channels, and to read Occupancy (Unadjusted) and Nights Booked (both shown in the table) alongside it. Set `blocked_nights_warning: true` on that period in automation payloads.
+
 **Speed trade-off:** this doubles the calendar-side API calls (2 extra per listing: current + STLY `price_calendar`, on top of the 2 reservations calls). If a user wants a fast preliminary pass, offer `include_adjusted_occupancy: false` to skip it and return unadjusted occupancy only.
 
 ---

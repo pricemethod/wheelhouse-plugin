@@ -243,9 +243,13 @@ TL_JS = r"""
 
   function nthWd(y,m,wd,n){var d=new Date(Date.UTC(y,m,1));while(d.getUTCDay()!==wd)d=new Date(+d+MS);return +d+7*(n-1)*MS;}
   function lastWd(y,m,wd){var d=new Date(Date.UTC(y,m+1,0));while(d.getUTCDay()!==wd)d=new Date(+d-MS);return +d;}
+  // Holiday markers: the US set only for US markets; Christmas and New Year for the other
+  // countries with a holiday table; none for countries without one (never US dates abroad).
+  var HC = D.holiday_country || 'US', XMAS_HC = ['CA','MX','BR','GB','AU','IT'];
   var hols=[]; [new Date(t0).getUTCFullYear(), new Date(t0).getUTCFullYear()+1].forEach(function(y){
-    hols.push(['Thanksgiving', nthWd(y,10,4,4)]); hols.push(['Christmas', Date.UTC(y,11,25)]);
-    hols.push(['New Year', Date.UTC(y,0,1)]); hols.push(['July 4', Date.UTC(y,6,4)]);
+    if (HC === 'US' || XMAS_HC.indexOf(HC) >= 0) { hols.push(['Christmas', Date.UTC(y,11,25)]); hols.push(['New Year', Date.UTC(y,0,1)]); }
+    if (HC !== 'US') return;
+    hols.push(['Thanksgiving', nthWd(y,10,4,4)]); hols.push(['July 4', Date.UTC(y,6,4)]);
     hols.push(['Memorial Day', lastWd(y,4,1)]); hols.push(['Labor Day', nthWd(y,8,1,1)]); });
   function el(n,a,txt){var e=document.createElementNS('http://www.w3.org/2000/svg',n);for(var k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;return e;}
   function lw(o){return Math.max(o.l1.length*6.3, o.l2.length*5.6)+16;}
@@ -461,7 +465,8 @@ def build(rep):
             pct(ref["avg_occ"]), MON[int(ref["peak"]["month"][5:]) - 1], pct(ref["peak"]["occ"]),
             MON[int(ref["soft"]["month"][5:]) - 1], pct(ref["soft"]["occ"]), ref["listings"])
     data = {"currency_symbol": sym, "series": rep["series"], "months": rep["months"],
-            "events": rep.get("events", []), "unrated": rep.get("unrated", []), "context": rep.get("context", [])}
+            "events": rep.get("events", []), "unrated": rep.get("unrated", []), "context": rep.get("context", []),
+            "holiday_country": (rep.get("holiday_country") or "US").upper()}
     tldata = json.dumps(data).replace("</", "<\\/")
     cav = " ".join(esc(c) for c in rep.get("caveats") or [])
     upd = esc((rep.get("data_updated_at") or "")[:10])
@@ -516,7 +521,7 @@ def build(rep):
         cav=cav, tldata=tldata, js=TL_JS)
 
 if __name__ == "__main__":
-    rep = json.load(open(sys.argv[1]))
+    rep = json.load(open(sys.argv[1], encoding="utf-8"))
     out = build(rep)
-    open(sys.argv[2], "w").write(out)
+    open(sys.argv[2], "w", encoding="utf-8").write(out)
     print("wrote", sys.argv[2], len(out), "bytes")

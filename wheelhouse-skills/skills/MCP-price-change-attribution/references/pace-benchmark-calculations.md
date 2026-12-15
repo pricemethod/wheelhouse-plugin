@@ -30,6 +30,8 @@ ADR               = sum(revenue) / sum(nights)   [not divided by days — ADR is
 pct_change = (check_window_rate - baseline_rate) / baseline_rate * 100
 ```
 
+**Zero-baseline guard:** when `baseline_rate` is 0 (no Accepted bookings in the baseline window, or zero nights for ADR), `pct_change` is undefined. Don't compute it: show "no baseline bookings" instead of a percentage and use the Read "no baseline to compare". Show the check-window rate on its own.
+
 Suggested interpretation bands (consistent in spirit with the ±2% dead-band used in `MCP-stly-pacing-calculations`, widened slightly since this is a noisier daily-rate comparison rather than a longer aggregate):
 
 | `pct_change` | Read |
@@ -37,6 +39,7 @@ Suggested interpretation bands (consistent in spirit with the ±2% dead-band use
 | > +10% | Pace increased since the change |
 | −10% to +10% | No material change in pace |
 | < −10% | Pace decreased since the change |
+| baseline is 0 | No baseline to compare |
 
 These bands are a starting default, not a fixed rule — flag them as adjustable if the user wants tighter or looser thresholds.
 

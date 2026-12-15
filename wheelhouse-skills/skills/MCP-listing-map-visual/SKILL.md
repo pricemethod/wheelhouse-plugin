@@ -1,6 +1,6 @@
 ---
 name: MCP-listing-map-visual
-description: Build an interactive, filterable HTML map of a Wheelhouse listing portfolio pulled live from the connected Wheelhouse MCP — fetching address, tags/amenities, unit name, nickname, and listing IDs directly from the tool rather than from an uploaded file — geocoding the addresses, and producing a self-contained map with bedroom/category chip filters, a multi-select amenities checklist, hover popups, a slide-out filtered/in-view list panel, and CSV export. Use whenever the user asks to "map," "plot," or "visualize" their portfolio/listings/units ("map my properties," "show my listings on a map," "pull my units from Wheelhouse and map them") — trigger even without a file upload, since data should come from the MCP. Also use to add a filter/popup field/export column to a map this skill built before, to refresh a map with the latest MCP data, or to tag the listings selected on the map (writes tags via wheelhouse_rmPutTags after explicit confirmation).
+description: Build an interactive, filterable HTML map of a Wheelhouse listing portfolio pulled live from the connected Wheelhouse MCP — fetching address, coordinates, tags/amenities, unit name, nickname and listing IDs from the tool, not a file — geocoding only listings without coordinates — and producing a self-contained map with bedroom/category chip filters, a multi-select amenities checklist, hover popups, a slide-out filtered/in-view list panel, and CSV export. Use whenever the user asks to "map," "plot," or "visualize" their portfolio/listings/units ("map my properties," "show my listings on a map," "pull my units from Wheelhouse and map them") — trigger even without a file upload. Also use to add a filter/popup field/export column to a map this skill built before, to refresh a map with the latest MCP data, or to tag the listings selected on the map (writes tags via wheelhouse_rmPutTags after explicit confirmation).
 ---
 
 # Property Map Builder
@@ -17,7 +17,9 @@ first from a CSV export and then straight from the Wheelhouse MCP.
    active listing, capturing name, nickname, address, unit ID(s), and
    amenities/tags. Inspect the *actual* response shape rather than assuming
    field names in advance.
-2. **Geocode every address** with whatever place-search or geocoding tool your
+2. **Use each listing's own coordinates** (`location.latitude` /
+   `location.longitude` from `wheelhouse_rmGetListings`), and geocode only the
+   listings that lack them, with whatever place-search or geocoding tool your
    client has.
 3. **Derive amenities from tags/name if there's no explicit amenities
    field** — same conservative heuristic as before, now applied to
@@ -44,6 +46,10 @@ raw JSON keys before writing any parsing code. You're looking for:
 - A **unit nickname**, if the account uses one (Wheelhouse: `nickname`).
 - A full **address** (may be one field or split across street/city/state/zip
   — concatenate if split).
+- **Coordinates**: Wheelhouse listings carry `location.latitude` and
+  `location.longitude`. Keep them on each record (flattened to `latitude` /
+  `longitude`, or leave the `location` object in place); Step 2 uses them
+  as they are and geocodes only the listings where they are null.
 - **Unit ID(s)**. The field the user wants as "unit IDs" is **`wheelhouse_id`**
   (the Wheelhouse-internal ID, passed with `channel=wheelhouse` on other
   calls) — always fetch and carry this through as `WheelhouseId`. Wheelhouse
@@ -79,10 +85,14 @@ step fails.
 user for a CSV — `scripts/prepare_geodata.py` accepts either input (see
 Step 2), so the rest of the pipeline is unaffected either way.
 
-## Step 2: Geocode addresses
+## Step 2: Coordinates first, geocode only what's missing
 
-Use `scripts/prepare_geodata.py`, which accepts either the JSON file you
-just wrote or a CSV, auto-detected by extension:
+Most Wheelhouse listings already have coordinates, so most runs geocode
+nothing. Use `scripts/prepare_geodata.py`, which accepts either the JSON
+file you just wrote or a CSV, auto-detected by extension. It skips records
+that already have coordinates (`latitude`/`longitude` columns, a nested
+`location` object, or other column names via `--lat-col` / `--lng-col`)
+and lists only the rest:
 
 ```bash
 python3 scripts/prepare_geodata.py extract-addresses listings.json \
@@ -92,9 +102,11 @@ python3 scripts/prepare_geodata.py extract-addresses listings.json \
 (Use whatever the address field is actually called in the fetched
 records — check what you printed in Step 1.)
 
-This strips unit/suite/floor/building noise so multiple units in the same
+It reports how many records already have coordinates. For the rest it
+strips unit/suite/floor/building noise so multiple units in the same
 building collapse to one geocoding target, and prints the unique base
-addresses in batches of 10. The script uses the Python standard library only.
+addresses in batches of 10. If there are none, skip straight to `merge`
+without a geocodes file. The script uses the Python standard library only.
 
 For each batch, geocode one query per address and take the top hit's
 latitude/longitude. Build a JSON mapping of
@@ -109,7 +121,8 @@ batches.
   coordinate is acceptable for the rare unresolvable one — better than
   dropping the row.
 - Once you think you have full coverage, run the merge step — it will tell
-  you exactly which base addresses are still missing:
+  you exactly which base addresses are still missing (leave out
+  `geocodes.json` when every record had its own coordinates):
 
 ```bash
 python3 scripts/prepare_geodata.py merge listings.json geocodes.json \
@@ -210,6 +223,9 @@ with:
    `final_properties.json`, minify it (`json.dump(..., separators=(',',
    ':'))`), and substitute it in with a script — don't hand-edit a
    150-row JSON literal into the file.
+5. `TILE_FREE` near the map setup: `true` when the page will be published
+   as a claude.ai artifact (see Step 5), otherwise leave it `false`. The
+   map frames itself around the listings on load.
 
 After editing, **validate before shipping**:
 - Extract the `<script>...</script>` body and run `node --check` on it to
@@ -258,8 +274,19 @@ by hunting through individual rules:
 Save it as `<descriptive-name>.html` and present it the way your client
 supports (an artifact, or a file path in the user's working folder). Don't add
 a lengthy postamble — a couple of sentences on
-what was pulled from the MCP (how many listings, which fields), any
-classification-heuristic caveat, and what filters were added is enough.
+what was pulled from the MCP (how many listings, which fields, how many
+needed geocoding), any classification-heuristic caveat, and what filters
+were added is enough.
+
+**Map tiles and artifacts.** The background map comes from OpenStreetMap
+tile images. claude.ai artifacts block remote images, so a published
+artifact would otherwise show pins on a blank background. Before publishing
+as an artifact, set `const TILE_FREE = true;` in the template: the map then
+draws a plain latitude/longitude grid with a dashed box around the
+listings, and every filter, popup and export works as before. The page also
+switches to the grid by itself if tiles fail to load. When you publish
+tile-free, say so in one sentence and mention that the saved HTML file shows
+the full street map when opened in a browser.
 
 ## Step 6: Writing tags back to Wheelhouse from the map (round trip)
 

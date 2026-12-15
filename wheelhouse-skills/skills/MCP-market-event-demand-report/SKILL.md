@@ -1,6 +1,6 @@
 ---
 name: MCP-market-event-demand-report
-description: "Builds a one-page market report for ONE Wheelhouse market: a 6-month outlook (month-by-month market occupancy on the books, ADR and asking rate vs. last year, with a bedroom-group filter) followed by every notable event in the next 12 months, rated High / Mid / Low demand by how its two most recent past editions filled the market against the same weekdays around them. Live through the connected Wheelhouse MCP market report, with event dates researched on the web, published as a hosted HTML page in Wheelhouse brand style. Use whenever the user asks for a market report, an event demand report, an event calendar or event impact analysis for a market, 'which events actually move demand in [market]', 'how did [event] fill the market last year', a market outlook for the coming months - even if they don't say 'report'. Market data only, no portfolio data. One market per run. For one year-ahead chart with events annotated on it instead of tables, use MCP-event-timeline-market-report."
+description: "Builds a one-page market report for ONE Wheelhouse market: a 6-month outlook (month-by-month market occupancy on the books, ADR and asking rate vs. last year, with a bedroom-group filter) and every notable event in the next 12 months, rated High / Mid / Low demand by how its two most recent past editions filled the market against the same weekdays around them. Live through the Wheelhouse MCP market report, event dates researched on the web, published as a hosted HTML page in Wheelhouse brand style. Use whenever the user asks for a market report, event demand report, event calendar or event impact analysis for a market, 'which events actually move demand in [market]', 'how did [event] fill the market last year', or a market outlook for the coming months, even without the word 'report'. Market data only, one market per run. For a year-ahead chart with events annotated on it, use MCP-event-timeline-market-report."
 ---
 
 # Market event demand report
@@ -71,9 +71,11 @@ uncertain event; don't search what the guide already gave you.
 marathons, tournaments), big recurring cultural events, major trade shows.
 **Leave out:** events longer than ~10 days (stock shows, film-festival runs,
 holiday markets - season-long events can't be measured against "the weeks around
-them"; mention big ones in caveats), the holidays themselves (Thanksgiving,
-Christmas-New Year, July 4th, Memorial and Labor Day are already excluded from
-baselines), one-off concerts and regular-season games.
+them"; mention big ones in caveats), ordinary national holidays (the country's
+holiday table already leaves them out of baselines, see "Holidays by country"),
+one-off concerts and regular-season games. **Do include** a holiday that is the
+market's marquee event, such as New Year's Eve fireworks or Carnival: its own nights
+are scored like any event, against the same weekdays in the weeks around it.
 
 **Write a `note` when** the event changed format, venue or length between editions
 ("2026 moved outdoors and shrank to two days"), two events shared nights in a past
@@ -90,7 +92,8 @@ from a source.
 
 ## Step 2 - Block A
 
-Copy `references/block_a_market.py`, fill CONFIG (`MARKET_ID`, `TODAY`, `EVENTS`),
+Copy `references/block_a_market.py`, fill CONFIG (`MARKET_ID`, `TODAY`, `COUNTRY`,
+`EVENTS`, and `EXTRA_HOLIDAY_NIGHTS` if any),
 run it as one call to the Wheelhouse MCP's `execute` tool (its name carries your
 client's prefix, e.g. `mcp__wheelhouse__execute`; `call_tool` is already in scope
 inside it). It makes one long market pull (~6-8 s), tries
@@ -120,7 +123,7 @@ Block A's result, with `overview.groups` extended by Block B, plus four keys you
 | `market_name` | "Denver, CO" |
 | `overview.summary` | 2-3 plain sentences about the **whole market** (see below) |
 | `sources_events` | One line: where event dates came from |
-| `caveats` | List of short strings: holiday overlaps, shared nights, format changes, big events left out |
+| `caveats` | List of short strings: holiday overlaps, shared nights, format changes, big events left out, and Block A's `holiday_note` when it is not null |
 
 **The summary.** Name the month with the most on the books and how far ahead the
 rest are, then the rate direction (ADR and asking rate vs. last year), then the one
@@ -154,6 +157,16 @@ Per event, averaged over its past editions:
   listed event's nights, holiday weekends and dates on or after today.
 - **ADR premium** = event-night ADR ÷ baseline ADR − 1.
 - **Level** = event-night occupancy − the market's trailing-12-month average.
+
+**Holidays by country.** Holiday nights are left out of every baseline. The block
+picks them by `COUNTRY`, the market's two-letter country code (the `country_code`
+you used with `wheelhouse_rmGetMarketReport`). Built-in national tables cover US,
+CA, MX, BR, GB, AU and IT (for example Thanksgiving and July 4th in the US,
+Carnival and Holy Week in Brazil); regional, city and school holidays are not in
+them. For any other country the block leaves no holiday out and returns
+`holiday_note`: copy it into `caveats`, and never substitute US dates. When the user
+names local holidays, or you know of one the table lacks, add those nights as ISO
+dates to `EXTRA_HOLIDAY_NIGHTS`.
 
 `score = lift + 0.4 × premium% + 0.3 × level`. **High ≥ 20, Mid ≥ 8, else Low**
 (constants at the top of Block A). Occupancy is weighted by bookable nights, ADR by

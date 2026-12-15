@@ -10,23 +10,21 @@ Use `wheelhouse_created_at` from `GetListing`/`GetListings` (already fetched for
 
 **Why this matters beyond the missing-data case:** even where a sliver of prior-year data exists, a listing in its first 12-18 months commonly carries artificially low pricing while it builds reviews and channel ranking. A YoY comparison against that ramp-up period will systematically read as "overpriced" even when the current rate is reasonable. There is no clean fix for this short of the skip-and-label rule — don't try to correct for it with a multiplier or discount factor, since that just substitutes one guess for another. If a user wants this listing's rates checked despite thin history, the market cross-check (Step 7) is the more trustworthy read for those months, and worth surfacing even outside the normal "flagged months only" trigger for a listing that fails the tenure guard broadly.
 
-## Floating holiday table
+## Holiday table (by country)
 
-Maintain US floating holidays for both years in the comparison (current forward-window year and the equivalent prior year):
+`holidays.py` in this folder holds the table as code: `holiday_nights(year, country, extra_nights=())` returns the set of holiday **nights** for one year. Call it for both years in the comparison (current forward-window year and the equivalent prior year). `country` is the listing's `location.country` (ISO 3166 two-letter code). The same file ships with the market report skills; edit every copy together so they don't drift.
 
-- Easter (and the immediately surrounding weekend)
-- Memorial Day
-- July 4th (observed date, which can shift to an adjacent weekday)
-- Labor Day
-- Thanksgiving (and the following Friday-Sunday, which behaves like its own demand period)
-- MLK Day
-- Presidents Day
+- **Built-in countries:** US, CA, MX, BR, GB, AU, IT. National holidays only; regional holidays (states, provinces, cities) and school holidays are not included.
+- **US** (US listings only): MLK and Presidents Day weekends, Easter weekend, Memorial Day weekend, July 1-5, Labor Day weekend, Thanksgiving Wed-Sat nights, Dec 20 - Jan 1.
+- **Other built-in countries:** their main national holidays, Easter-based dates (Semana Santa, Carnival in Brazil) and Dec 20 - Jan 1. See the code for the exact nights.
+- **User-supplied dates:** pass local holidays or events the user names as `extra_nights`.
+- **Any other country:** the function returns no nights. Say "no built-in holiday table for <country>" and rely on outlier detection (below) plus the user's dates. Never fall back to the US table: applying US dates to a non-US market removes ordinary nights and leaves the real local peaks in the baseline.
 
 Nights falling in these windows are excluded from both sides of the WE/WD average and reported as their own line, e.g. "Nov 26-29 (Thanksgiving window) — excluded from monthly average, see below."
 
 ## Statistical outlier detection
 
-The holiday table catches known, named, calendar-fixed dates. It does **not** catch local recurring events (music festivals, conventions, sporting events) that spike demand on dates that vary by year or aren't federally recognized. Dry-run validation against a New Orleans listing found exactly this: a multi-day demand spike in October/early November (asking rates 2-4x the surrounding days) with no federal holiday behind it.
+The holiday table catches known, named, calendar-fixed dates. It does **not** catch local recurring events (music festivals, conventions, sporting events) that spike demand on dates that vary by year or aren't national holidays. Dry-run validation against a New Orleans listing found exactly this: a multi-day demand spike in October/early November (asking rates 2-4x the surrounding days) with no federal holiday behind it.
 
 Approach:
 1. Compute the month's typical price range (on whichever side — future or historical — is being evaluated) excluding already-known holiday nights.
