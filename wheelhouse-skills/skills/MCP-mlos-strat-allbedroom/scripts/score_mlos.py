@@ -465,7 +465,7 @@ def main():
             months = sorted({month_num(m) for m in seasons[s]})
             far = cell(sched[0][1], floor, w)
             if far != {"all": floor}:
-                rules.append(dict({"type": "monthly", "months": months, "step": True}, **rule_body(far, w)))
+                rules.append(dict({"type": "monthly", "months": months}, **rule_body(far, w)))
                 for r, v in sched[1:]:
                     rules.append(dict({"type": "time_based", "months": months, "days_before": r},
                                       **rule_body(cell(v, floor, w), w)))
