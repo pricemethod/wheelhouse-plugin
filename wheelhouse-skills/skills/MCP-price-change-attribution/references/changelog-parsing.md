@@ -36,15 +36,33 @@ Split `msg` on `<br>`. Each resulting line is independently classified. One even
 | `Time-based <setting> modified: After <N> day(s), <value>` | General (lead-time flavor — label as such in output) | setting name, day threshold, new value |
 | `Date-specific <setting> modified: From <date1> to <date2>, <value>` | Date-scoped | setting name, date range, new value |
 | `Base price changed to $<amount>` | General | dollar value directly available |
-| `Base price changed to recommended` | General | dollar value NOT given — resolve via `GetBasePriceHistory` only if needed for output completeness |
+| `Base price changed to recommended` (any capitalization; classify another preset name in the same shape the same way) | General | dollar value NOT given — resolve via `GetBasePriceHistory` only if needed for output completeness. If `before.base_price` was a number, the change also **removed a fixed base price**: say so ("fixed $X removed, now follows the recommendation") |
+| `<Setting> changed to <±N>[%] · <direction>` — a **dial position**. Seen: `Base price changed to −12% · Occupancy`, `Day of week changed to +15% · ADR`, `Seasonality changed to +30% · More seasonal`, `Last minute discount changed to +20 · ADR`, `Far future premium changed to −40 · Occupancy`, `Gap night pricing changed to +60 · ADR` (the sign is a Unicode minus `−`, not `-`) | General (last minute and far future: lead-time flavor) | read the position from `after.<setting>.value` (base price: `after.base_price_adjustment`, `0.88` = −12%) rather than parsing the text; the label after `·` is the direction the dial leans. Describe it with "Dial positions" below |
+| `... · Listing-specific curves` suffix (e.g. `Last minute discount changed to Aggressive · Listing-specific curves`) | Same bucket as the line without the suffix | last-minute discount follows curves fitted to the listing's market, bedroom count and month (`curves: "inventory"`). If `before` and `after` differ only in `curves`, the change is the switch to or from Listing-specific |
 | `Monthly Seasonality modified: [Jan] X%; [Feb] Y%; ...` | Month-scoped | one change per bracketed month, or treat as a single month-scoped change covering all listed months if the user wants an aggregate view |
 | `Event <setting> modified: ...` (e.g. `Event minimum stays modified`, `Event minimum prices modified`, `Event maximum prices modified`, `Event Seasonality modified`) and `Seasonal <setting> modified: ...` | Date-scoped | the event or season name/id and new value. The line doesn't carry dates: look them up in the listing's `custom_date_ranges` (`wheelhouse_rmGetPreferences`, one call for all such lines) by name or id, or use `affected_start_date`/`affected_end_date` when set. A yearly entry covers its dates in every year present. If the dates can't be resolved, list the line under "Other changes" rather than guessing |
 | `<Day of week / Seasonal / Time-based / Date-specific> minimum stays removed` (and the same wording for other settings) | Same bucket as the matching `modified` line (Day of week and Time-based → General; Seasonal → Date-scoped via `custom_date_ranges`; Date-specific → Date-scoped) | setting, scope, new value = "removed" (the next-lower rule in the hierarchy now applies) |
-| `Last minute discount changed to [...]` | General (lead-time flavor, like Time-based) | new value as written |
+| `Last minute discount changed to [...]` / `Far future premium changed to [...]` / `Seasonality changed to [...]` / `Day of week changed to [...]` / `Gap night pricing changed to [...]` (preset names `Recommended`, `Conservative`, `Aggressive`) | General (last minute and far future: lead-time flavor, like Time-based) | new value as written; compare `before`/`after` `type` to say what moved (e.g. dial +15 → Recommended) |
 | `Global weekly discounts modified: <value>` | General | new value. Only stays of 7+ nights can be affected, so say so next to the pace read |
 | `Asking Rate (+Est. Fees) changed to ...` | Informational | a recorded result, not a pricing decision: list it under "Other changes in the window", don't score it |
 | `Custom date ranges modified: ...` | Informational | the Events & Seasons definitions changed (names or dates). The rules that use them are logged on their own lines; list this one under "Other changes" and use it only to explain why an Event/Seasonal line's dates moved |
 | Custom Rates lines — see Step 3 | — | — |
+
+### Dial positions
+
+Since 2026-12-15, pricing-engine settings can be stored as a dial position: `{"type": "DIAL", "value": n}` in `before`/`after`, where `0` is Recommended. Describe the position in words, not as a bare number:
+
+| Setting | What a position means |
+|---|---|
+| `seasonality_adjustment` | Scales the market's seasonal swings by `value` percent (`-100` flattens them; Conservative = -20, Aggressive = +20) |
+| `day_of_week` | Moves Friday and Saturday prices by `value` percent on top of the market's pattern (Conservative = -5, Aggressive = +5) |
+| `last_minute_discount` | `-100` = Conservative, `0` = Recommended, `50` = Aggressive, `100` = no last-minute discount |
+| `far_future_premium` | `-100` = Aggressive (no premium), `0` = Recommended, `100` = Conservative |
+| `gap_night` | `-100` = gap nights at 0.9 × the Recommended price, `-50` = Conservative, `0` = Recommended, `100` = no gap-night discount |
+| base price | `base_price_adjustment` = 1 + position/100 (`0.88` = 12% below the recommended base price) |
+| Local events | the `global` rule of `demand_sensitivity_rules` has value 100 + position (`80` = -20) |
+
+For pace reads, a dial change is a General change like a preset change. A day-of-week dial only touches Fri/Sat nights, so when you read its pace, say that a weekend-night split would be the sharper test. A `day_of_week` change from `ADJ`/`CUS` to a dial or preset also removed the custom day-of-week rules: mention it.
 
 Anything not matching a known pattern: surface it in output as an unclassified/raw line rather than silently dropping it, and note it may need a pattern-table update. Lines whose exact wording differs slightly from the table (e.g. singular/plural, a different setting name in the same shape) should be classified by their shape: the leading scope word (`Global`, `Default`, `Day of week`, `Monthly`, `Time-based`, `Seasonal`, `Event`, `Date-specific`) decides the bucket.
 

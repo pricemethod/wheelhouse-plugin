@@ -101,6 +101,7 @@ Two more settings keep their dial in an existing field: **base price** — `base
 - A value outside the range, or not a whole number, returns `400`.
 - **Moving `day_of_week` from `ADJ`/`CUS` to a dial (or a preset) drops its custom `rules`.** If the fetched object has rules, list them in the confirmation as "will be removed".
 - When a client says "a bit more aggressive" or "10% higher on weekends", a dial position is usually the closest match; preview it and state the position in words.
+- **A base price preset or dial removes a fixed base price.** Setting `base_price_adjustment` (by preset, dial or a full write) on a listing with a fixed `base_price` clears `base_price`, so the listing goes back to following the recommendation (verified 2026-12-15: a dial write changed `base_price` from a fixed value to `null`). If the fetched `base_price` is a number, say in the confirmation that the fixed price will be removed.
 - `base_price_conservative` / `base_price_aggressive` in recommendations are still the presets (90% / 110%); for any other position, multiply `base_price_recommended` by `base_price_adjustment`.
 
 ### Listing-specific last minute (`curves`)
