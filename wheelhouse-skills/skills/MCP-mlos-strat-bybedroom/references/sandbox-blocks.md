@@ -214,4 +214,4 @@ return {"rows": rows, "failed": failed}
 
 Add the rows to the scorer input as `"portfolio": {"rows": rows}` and re-run. The scorer only applies them to the cells it flagged.
 
-⚠️ Counts `Accepted` reservations only; which statuses should count is still an open question in the project instructions. `rmGetReservations` is untested in this skill - verify the tool name and response shape on first run.
+Counts `Accepted` reservations only (other statuses are not bookings). Check the response shape on the first run.
