@@ -301,7 +301,7 @@ def build(rep):
         cav=cav, ovdata=ovdata, js=JS)
 
 if __name__ == "__main__":
-    rep = json.load(open(sys.argv[1]))
+    rep = json.load(open(sys.argv[1], encoding="utf-8"))
     out = build(rep)
-    open(sys.argv[2], "w").write(out)
+    open(sys.argv[2], "w", encoding="utf-8").write(out)
     print("wrote", sys.argv[2], len(out), "bytes")

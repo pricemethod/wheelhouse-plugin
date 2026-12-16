@@ -1,6 +1,6 @@
 ---
 name: MCP-dynamic-set-builder
-description: "Builds a Wheelhouse Dynamic Set (comp set) from one example listing or complex, live through the connected Wheelhouse MCP. Interviews the user (example address, complex name, radius, bedrooms, OTA channels, future bookable minimum, lookback, own-listing exclusion, known includes/excludes, views), pulls candidates with wheelhouse_rmGetSetCandidates, scores each on Same complex, Openness and Performance (weighted 40/25/35 by default (same/open/perf) — overall score adjustable), and shows a sortable picker with checkboxes, OTA links and a Create set button that sends the selection back. Writes one thing: after the user picks, it restates the set name and every selected listing and creates the set with wheelhouse_rmCreateSet only after the user explicitly confirms. Use whenever someone wants to build, create, generate or suggest a Dynamic Set, comp set, competitive set or SETS for a listing, complex, condo building or resort, find comparable listings in the same complex, or asks which competitors to track, even if they don't say 'Dynamic Set'."
+description: "Builds a Wheelhouse Dynamic Set (comp set) from one example listing or complex, live through the connected Wheelhouse MCP. Interviews the user (example, complex name, radius, bedrooms, OTA channels, bookable minimums, own-listing exclusion, known includes/excludes, views), pulls candidates with wheelhouse_rmGetSetCandidates, scores each on Same complex, Openness and Performance (default weights 40/25/35, adjustable), and shows a sortable picker with OTA links and a Create set button. Writes one thing: it restates the set name and every selected listing, then creates the set with wheelhouse_rmCreateSet only after the user explicitly confirms. Use whenever someone wants to build, create or suggest a Dynamic Set, comp set, competitive set or SETS for a listing, complex, condo building or resort, find comparable listings in the same complex, or asks which competitors to track, even without the words 'Dynamic Set'."
 ---
 
 # Dynamic Set builder
@@ -106,7 +106,17 @@ thresholds question in 11.
    since one of them is probably wrong. If only the complex address or
    name resolves, center on the complex.
 4. Keep every value in each own listing's `channel_ids` as
-   `own_channel_ids` (for own-listing exclusion).
+   `own_channel_ids` (for own-listing exclusion), and every own listing's
+   `title` and `nickname` as `own_titles`. Exclusion works by matching the
+   numeric ID in a candidate's OTA URL, so it only catches listings whose
+   Airbnb or Vrbo ID is in `channel_ids`. PMS-connected listings often
+   carry only their Wheelhouse ID there. If the user wants their own
+   listings excluded and their listings near the example have no `airbnb`
+   or `vrbo` value in `channel_ids`, ask once: "Your listings here don't
+   show their Airbnb or Vrbo IDs in Wheelhouse, so I can't reliably spot
+   them among the candidates. Paste their OTA links or listing IDs if you
+   want them excluded [skip]." Add what they give to `own_channel_ids`
+   (the script takes URLs or IDs).
 5. Example class: `apartment` for apartment/condo/townhome-in-complex,
    `house` for homes and cabins, `room`, or `hotel`.
 6. Write 3-6 lowercase variations of the complex name that hosts actually
@@ -124,10 +134,17 @@ thresholds question in 11.
    full name carries your client's prefix, e.g. `mcp__wheelhouse__execute`).
 2. The result is compact JSON: `rows`, `counts` (how many were dropped at
    each gate), `calls`, `truncated`.
-3. If `truncated` is true, the radius pulled more than the page budget.
-   Tell the user and suggest a tighter radius rather than silently scoring
-   a partial pool.
-4. If a known include didn't come back at all (it's outside the radius or
+3. If `truncated` is true, the radius pulled more than the page budget
+   (dense areas hit it even at the 0.6 mi default). Say plainly that the
+   pool is partial, how many were pulled, and offer to re-run at a tighter
+   radius (about half) rather than silently scoring a partial pool.
+4. Candidates whose title closely matches one of the user's own titles or
+   nicknames come back with `possibly_own` = 1 and `counts.possibly_own`.
+   They are flagged, not dropped: the picker labels them "Possibly yours"
+   and always sorts them below every other row, so a complex-name match
+   can't put the user's own listing at the top. Mention the count above
+   the picker and ask the user to check them before selecting.
+5. If a known include didn't come back at all (it's outside the radius or
    not in Wheelhouse's market data), say so and offer to widen the radius.
 
 Exclusions and the include/exclude lists are applied inside the script
@@ -149,8 +166,9 @@ and skip the gates but are still scored.
    primary action and host CSS variables for everything else so it reads
    in light and dark mode. Keep that if you change the visual design.
 4. Above the widget, in 2-4 sentences of chat text: how many candidates
-   were pulled and scored, the gate counts that matter (own, type
-   mismatch, insufficient history, stale, future bookable), and any
+   were pulled and scored, the gate counts that matter (own, possibly
+   own, type mismatch, insufficient history, stale, future bookable),
+   whether the pool was truncated, and any
    translation you made (e.g.
    "30 nights in 90 days was pro-rated to 122 in the next 365, the only
    forward window the API has"). Mention view matches only if views were

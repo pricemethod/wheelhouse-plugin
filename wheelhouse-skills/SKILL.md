@@ -2,7 +2,7 @@
 name: wheelhouse-skills
 description: Wheelhouse Revenue Management agent skills for the Wheelhouse MCP (mcp.usewheelhouse.com). STLY pacing, overpricing checks, price-change attribution, booking-window diagnosis, live priority leaderboards, occupancy-vs-market charts, market and event demand reports, MLOS strategy, Dynamic Set building, a portfolio map, and confirm-before-write changes to preferences, Events & Seasons and Custom Rates.
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
   author:
     name: Wheelhouse
     email: support@usewheelhouse.com
@@ -58,7 +58,7 @@ Changes to preferences, Events & Seasons or Custom Rates always go through the m
 
 ## Safety
 
-- Skills that use a local API key file (the `-api` write skills) must never read or print the key into the conversation.
+- The `-api` write skills read the API key from an environment variable or a key file (whichever fits where the script runs) and must never read or print the key into the conversation.
 - Confirm with the user before any call that changes data in Wheelhouse, such as creating a segment.
 - MCP write skills fetch current state, show exactly what will change (including any values replaced, split or removed), and write only after explicit confirmation.
 - `-api` write skills are dry-run by default and write only with an explicit `--apply` flag the user sets after reviewing the printed diff.

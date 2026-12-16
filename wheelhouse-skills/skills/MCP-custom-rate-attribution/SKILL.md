@@ -32,24 +32,24 @@ Confirm `listing_id`+`channel` via `GetListings` if not already cached this sess
 
 ### Step 2 — Pull the changelog
 
-Call `wheelhouse_rmGetPreferencesChangelog` with no date params — its defaults (30 days back, tomorrow forward) are exactly the fixed window this skill uses.
-
-Keep only events where `event == "Custom rates"`. Drop everything else (`Settings changed`, `Prices posted`, `Calendar synced`) — this skill doesn't look at other rule types. `source == "Wheelhouse"` never appears on a `Custom rates` event in practice, but drop it too if seen, for consistency with the parent skill's convention.
+Call `wheelhouse_rmGetPreferencesChangelog` with `event = ["Custom rates"]` and no date params. The date defaults (30 days back, tomorrow forward) are exactly the fixed window this skill uses, and the `event` filter drops `Settings changed`, `Prices posted`, `Calendar synced` and `Reservations imported` events server-side; this skill doesn't look at other rule types. If the filter isn't honored, keep only events where `event == "Custom rates"`. `source == "Wheelhouse"` never appears on a `Custom rates` event in practice, but drop it too if seen, for consistency with the parent skill's convention.
 
 ### Step 3 — Parse each event into per-range actions
 
-Each event's `msg` is HTML, `<br>`-separated. Split on `<br>`. Each line matches one of:
+**Structured fields first.** Each changelog entry also carries `setting`, `before`, `after`, `affected_start_date` and `affected_end_date` (added to the API on 2026-11-24). On a `Custom rates` event, `before` and `after` are lists of rate periods (`type`, `start_date`, `end_date`, `unit`, `currency`, `day_of_week`, `expires_at`). Read them as: a period in `after` that wasn't in `before` = **added**; a period in `before` that isn't in `after` = **removed**; a period in `after` whose dates sit inside a `before` period with the same `type` and `day_of_week` values = **split off** (see below). If the structured fields are missing or empty, or you can't tell a split from a new rate, fall back to `msg`.
+
+**`msg` fallback.** Each event's `msg` is HTML, `<br>`-separated. Split on `<br>`. Each line matches one of:
 
 - `Fixed rate added for {start} - {end} with {values}` — type `fixed`, dollar values
-- `Automated rate added for {start} - {end} with {values}` — type `adjustment`, percentage values (the changelog calls it "Automated rate"; the API field is `adjustment` — same reconcile-terminology caveat as elsewhere in this plugin)
+- `Automated rate added for {start} - {end} with {values}` — type `adjustment`, percentage values given as the change from the recommendation (`10.0%` = +10%; the structured `day_of_week` values use the same scale with `unit: "percent"`, while `wheelhouse_rmGetCustomRates` returns that rate as `110`) (the changelog calls it "Automated rate"; the API field is `adjustment` — same reconcile-terminology caveat as elsewhere in this plugin)
 - `Fixed rate removed for {start} - {end} with {values}` / `Automated rate removed for ...`
-- `Automated rate split off for {start} - {end} with {values} (Originally created by {name})` — treat identically to "removed" for this skill's purposes
+- `Automated rate split off for {start} - {end} with {values} (Originally created by {name})` — **not a removal.** It is the part of an existing rate that stayed in force when a newer rate was set on some of its dates. Example: Dec 17-19 at -15% is added; later Dec 17 alone is set to -25%, and the changelog logs "removed Dec 17-19", "added Dec 17" and "split off for Dec 18-19 at -15%". `wheelhouse_rmGetCustomRates` still shows Dec 18-19 at -15%. Treat the split-off range as the **original rate continuing** on those dates, with the original's value and its original `added_at` (the time it was first set), not the split time.
 
 Dates are `MMM DD, YY` (e.g. `Aug 14, 26` → `2026-08-14`). Keep the `{values}` clause as-is for display — no need to parse it down to individual weekdays, since only the date range matters for the join.
 
-**Group by exact `(start, end)` pair.** Within one event, if both a `removed` and an `added` line share the same exact `(start, end)`, that event's **net action** for that range is `SET` (to the added line's value), timestamped at the event's time. If a range has only a `removed`/`split off` line in that event with no matching `added` line in the same event, the net action is `CLEARED`.
+**Group by exact `(start, end)` pair.** Within one event, if both a `removed` and an `added` line share the same exact `(start, end)`, that event's **net action** for that range is `SET` (to the added line's value), timestamped at the event's time. If a range has only a `removed` line in that event with no matching `added` line in the same event, the net action is `CLEARED` for the dates not covered by a `split off` line in the same event. A `split off` range is `CONTINUES` (from the rate it was split from): link it to that parent rate, found as the earlier `SET` whose range contains it with the same values.
 
-A single event commonly reshapes one range into several narrower ones (e.g. a 10-day block split into three sub-ranges with different values) — each resulting `(start, end)` is its own independent range going forward, not a continuation of the original.
+A single event commonly reshapes one range into several narrower ones (e.g. a 10-day block split into three sub-ranges with different values). Each newly **added** `(start, end)` is its own independent range going forward. A **split-off** sub-range is not new: it belongs to the parent change, which simply now covers fewer dates. In the example, the Dec 17-19 change covers Dec 17-19 from its `added_at` until the split, then Dec 18-19 only; the Dec 17 -25% rate is a separate change from the split time onward.
 
 ### Step 4 — Resolve each range's effective state across the window
 
@@ -59,11 +59,13 @@ For each distinct `(start, end)` pair touched anywhere in the window, sort its n
 - **Last action is `CLEARED`**, and there is an earlier `SET` for this same range within the window → still an effective change, but now **bounded**: `added_at` = the last `SET`'s timestamp, `value` = that `SET`'s value, `deleted_at` = the clearing timestamp. The attribution window becomes `[added_at, deleted_at)` instead of open-ended.
 - **Last action is `CLEARED`** with no `SET` for this range anywhere in the window (i.e. the range existed before the 30-day lookback and was only removed within it) → drop it. Nothing was actually *added* in-window, so there's no change to check bookings against.
 
-This is what correctly handles a rate that gets added and then fully deleted within the window (confirmed against real data — see the design note at the bottom of this file if curious): the bounded window naturally produces zero qualifying bookings in the near-universal case where the rate was live only briefly, and the "hits only" rule in Step 6 quietly drops it. No separate "too recent" or "deleted" list is needed.
+For a change that had dates split off (Step 3), keep a list of `(dates covered, from, until)` segments instead of a single range, e.g. Dec 17-19 `[added_at, split time)` and Dec 18-19 `[split time, now)`. A booked night counts for the change only if, at the reservation's `booked_at`, that night was covered by one of the change's segments. That way a night is never credited to both the old and the new rate. If the parent was set before the 30-day lookback, its split-off pieces were not added in-window either; drop them like any other pre-window range.
+
+This is what correctly handles a rate that gets added and then fully deleted within the window (confirmed against real data): the bounded window naturally produces zero qualifying bookings in the near-universal case where the rate was live only briefly, and the "hits only" rule in Step 6 quietly drops it. No separate "too recent" or "deleted" list is needed.
 
 ### Step 5 — One reservations pull
 
-Single call: `wheelhouse_rmGetReservations`, `date_filter_type=booked_at`, `start_date = today - 30`, `end_date = today + 1`, `per_page=100`, paginate until a page returns fewer than 100. Filter to `status == "Accepted"` — canceled reservations aren't evidence of anything.
+Single call: `wheelhouse_rmGetReservations`, `date_filter_type=booked_at`, `start_date = today - 30`, `end_date = today + 1`, `include_nightly_rates = true`, `per_page=100`, paginate until a page returns fewer than 100. Filter to `status == "Accepted"` — canceled reservations aren't evidence of anything.
 
 This keeps the whole skill to about 3 calls total (`GetListings` if needed, `GetPreferencesChangelog`, one paginated `GetReservations` pull), regardless of how many custom rate edits are found.
 
@@ -72,6 +74,12 @@ This keeps the whole skill to about 3 calls total (`GetListings` if needed, `Get
 For each effective change from Step 4: from the Step 5 result set, take reservations whose stay overlaps `[start, end]` AND whose `booked_at` falls in `[added_at, deleted_at)` (or `[added_at, now)` if never deleted). **Only keep changes with at least one qualifying reservation** — this skill reports hits only, not misses. If literally nothing qualifies across the whole listing, say so in one line rather than an empty table.
 
 For each surviving change, report: booking count, nights, revenue, and ADR, using `revenue_basis` (default `rent`, stated once in the output).
+
+**Credit only the nights that overlap the rate.** A stay that overlaps the rate's dates by one night contributes one night, not the whole stay: a 6-night stay with one night inside a one-night rate adds 1 night and that night's revenue. Nights are the stay's nights (check-in date up to, not including, check-out) that fall inside the change's covered dates. Revenue for those nights:
+- use the per-night amounts in `nightly_rates` when the reservation has them (`include_nightly_rates = true`; many connections return `null`, so don't rely on it);
+- otherwise use the stay's average nightly rate × overlapping nights (`nightly_subtotal ÷ total nights` for `rent`; `(total_price − taxes) ÷ total nights` for rent plus fees, which spreads fees evenly).
+
+Say once in the output whether per-night rates or stay averages were used. ADR = credited revenue ÷ credited nights. Bookings counts each qualifying reservation once.
 
 ### Step 7 — Output
 

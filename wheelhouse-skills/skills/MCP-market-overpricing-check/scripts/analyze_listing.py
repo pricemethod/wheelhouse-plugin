@@ -4,7 +4,7 @@
 # that assets/report_template.html renders. Edit only the PARAMETERS block.
 #
 # Sandbox notes (verified): ~30 s limit per execute block, no % string formatting,
-# `import datetime` works. ~6 MCP calls per listing, so one listing per block is safe.
+# no next() on generators; `import datetime` works. ~6-9 MCP calls per listing, so one listing per block is safe.
 
 # ----------------------------- PARAMETERS -----------------------------
 LISTING_ID = "12345678"   # Wheelhouse listing id (wheelhouse_id) as a string
@@ -69,8 +69,10 @@ listing_info = {"id": LISTING_ID, "title": title, "bedrooms": bedrooms, "units":
                 "access": l.get("access_level"),
                 "auto": (l.get("listing_preferences") or {}).get("automatic_rate_posting_enabled")}
 
-k = await call("wheelhouse_rmGetListingKpis", {"listing_id": LISTING_ID, "channel": CHANNEL, "days": WINDOW_DAYS})
-today = dt.date.fromisoformat(k["model_date"])
+k = await call("wheelhouse_rmGetListingKpis", {"listing_id": LISTING_ID, "channel": CHANNEL})
+k = k.get("result", k) if isinstance(k, dict) and "model_date" not in k else k
+kpi_missing = not k.get("model_date")
+today = dt.date.fromisoformat(k["model_date"][:10]) if not kpi_missing else dt.date.today()
 last_day = today + dt.timedelta(days=WINDOW_DAYS - 1)
 pad_day = last_day + dt.timedelta(days=7)   # look past the window so run lengths are measured correctly
 
@@ -100,10 +102,54 @@ NB = {}
 for x in nb.get("data", []):
     NB[x["stay_date"]] = x
 
+# ---- currency: the calendar is in the listing's currency, neighborhood prices in the market's.
+#      When they differ, convert the listing's rates with Wheelhouse's own rate (price
+#      recommendations with and without `currency`), or skip the price comparison.
+cal_rows = pc.get("result", pc) if isinstance(pc, dict) else pc
+cal_cur = l.get("currency")
+for r in cal_rows:            # no next()/generators in the sandbox
+    if r.get("currency"):
+        cal_cur = r["currency"]
+        break
+nb_cur = nb.get("currency")
+fx = 1.0
+currency_info = {"listing": cal_cur, "market": nb_cur, "rate": None, "converted": False}
+if cal_cur and nb_cur and cal_cur != nb_cur:
+    try:
+        r0 = await call("wheelhouse_rmGetPriceRecommendations", {"listing_id": LISTING_ID, "channel": CHANNEL})
+        r1 = await call("wheelhouse_rmGetPriceRecommendations", {"listing_id": LISTING_ID, "channel": CHANNEL, "currency": nb_cur})
+        r0 = r0.get("value", r0); r1 = r1.get("value", r1)
+        s0 = sum((x.get("price") or 0) for x in r0.get("data", [])[:90])
+        s1 = sum((x.get("price") or 0) for x in r1.get("data", [])[:90])
+        if s0 > 0 and s1 > 0:
+            fx = s1 / float(s0)      # nightly prices are whole units, so use a sum over many dates
+        elif r0.get("base_price") and r1.get("base_price"):
+            fx = r1["base_price"] / float(r0["base_price"])
+        else:
+            fx = None
+    except Exception:
+        fx = None
+    if fx is None:
+        return {"status": "skipped_currency", "listing": listing_info, "params": params,
+                "message": "Skipped: the listing is priced in " + str(cal_cur) + " but neighborhood prices are in " + str(nb_cur) + ", and no exchange rate could be read from Wheelhouse, so the prices can't be compared."}
+    currency_info["rate"] = round(fx, 4)
+    currency_info["converted"] = True
+
 MO = {}
 if BENCHMARK == "p75":
     try:
-        bed = "4+" if bedrooms >= 4 else str(bedrooms)
+        bg = await call("wheelhouse_rmGetMarketBedroomGroups", {"market_id": market_id})
+        bg = bg.get("result", bg) if isinstance(bg, dict) and "bedroom_groups" not in bg else bg
+        groups = [g["bedrooms"] for g in (bg or {}).get("bedroom_groups", [])]
+        bed = None
+        if l.get("num_bedrooms") is not None:
+            if str(bedrooms) in groups:
+                bed = str(bedrooms)
+            else:                     # top "N+" group with N <= bedrooms
+                plus = [g for g in groups if g.endswith("+") and int(g[:-1]) <= bedrooms]
+                bed = plus[-1] if plus else None
+        if bed is None:
+            raise ValueError("no matching bedroom group")
         mo = await call("wheelhouse_rmGetMarketTimeSeries", {"market_id": market_id, "metric": ["occupancy_adjusted"],
                                                               "start_date": iso(today), "end_date": iso(last_day),
                                                               "performance": "high", "bedrooms": bed})
@@ -115,7 +161,7 @@ if BENCHMARK == "p75":
 # ---- 3. daily table. Multi-unit listings return one calendar row per unit per date:
 #         a date is open if ANY unit is open, and its rate is the mean of the open units' rates.
 by_date = {}
-for x in pc["result"]:
+for x in cal_rows:
     by_date.setdefault(x["stay_date"], []).append(x)
 
 days = []
@@ -148,7 +194,7 @@ for x in W:
     n = NB.get(iso(x["d"]))
     x["used"] = bool(x["open"] and not x.get("short") and x["price"] is not None and n is not None)
     if x["used"]:
-        x["eff"] = x["price"] * fee_mult                  # fee-inclusive, like neighborhood prices
+        x["eff"] = x["price"] * fee_mult * fx             # fee-inclusive and in the market's currency, like neighborhood prices
         x["bench"] = n["median_price"] if BENCHMARK == "median" else n["high_price"]
         x["over"] = x["eff"] / x["bench"] - 1
 used = [x for x in W if x["used"]]
@@ -229,6 +275,10 @@ for x in W:
         daily.append([iso(x["d"]), dow, "skip" if x["open"] else "unavail", None, None])
 
 notes = []
+if currency_info["converted"]:
+    notes.append("The listing is priced in " + str(cal_cur) + " and neighborhood prices are in " + str(nb_cur) + ". Listing rates were converted at 1 " + str(cal_cur) + " = " + str(currency_info["rate"]) + " " + str(nb_cur) + " (Wheelhouse's rate, from price recommendations). Rates and benchmarks shown are in " + str(nb_cur) + ".")
+if kpi_missing:
+    notes.append("Rolling KPIs are not available for this listing yet, so the occupancy skip and Checks 1 and 2 have no data.")
 if units > 1:
     notes.append("Multi-unit listing (" + str(units) + " units): rates are averaged across the open units on each date.")
 if fee_src in (None, "none"):
@@ -244,7 +294,7 @@ if pb7 is None:
     notes.append("Recent-booking data was unavailable, so the stalled check defaulted to No.")
 
 return {"status": "ok", "listing": listing_info, "params": params, "today": iso(today),
-        "fee": {"mult": round(fee_mult, 2), "source": fee_src}, "checks": checks, "weekly": weekly,
+        "fee": {"mult": round(fee_mult, 2), "source": fee_src}, "currency": currency_info, "checks": checks, "weekly": weekly,
         "daily": daily, "notes": notes,
         "stats": {"open_nights": open_count, "nights_compared": len(used),
                   "nights_above": len([x for x in used if x["over"] >= FLAG_MIN]),

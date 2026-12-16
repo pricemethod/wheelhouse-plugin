@@ -231,6 +231,16 @@
     min-width: 0;
   }
   .map-wrap #map{ height:100%; width:100%; }
+  /* Tile-free basemap: used where remote map images are blocked (e.g. claude.ai artifacts) */
+  .map-wrap #map.tile-free{ background: var(--page); }
+  .grid-label{
+    font-family: var(--font-mono); font-size: 10px; color: var(--muted);
+    white-space: nowrap; pointer-events: none;
+  }
+  .tile-free-note{
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 4px 8px; font-family: var(--font-body); font-size: 11px; color: var(--body-text);
+  }
 
   .leaflet-popup-content-wrapper{
     background: var(--card);
@@ -627,11 +637,66 @@ function escapeHtmlAttr(str) {
 }
 
 // ---- map setup ----
-const map = L.map('map', { zoomControl: true }).setView([43.3, -73.9], 8);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+// TILE_FREE: set true when publishing somewhere remote map images are blocked
+// (claude.ai artifacts block them). The page also switches by itself if tiles
+// fail to load, so pins never sit on a blank background.
+const TILE_FREE = false;
+const map = L.map('map', { zoomControl: true }).setView([39.8, -98.6], 4);
+const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; OpenStreetMap contributors',
   maxZoom: 18
-}).addTo(map);
+});
+let gridLayer = null, tileLoaded = false;
+
+function drawGrid() {
+  gridLayer.clearLayers();
+  const b = map.getBounds();
+  const S = b.getSouth(), N = b.getNorth(), W = b.getWest(), E = b.getEast();
+  const span = Math.max(N - S, E - W);
+  const steps = [10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001];
+  const st = steps.find(s => span / s >= 4) || 0.001;
+  const dec = st >= 1 ? 0 : Math.ceil(-Math.log10(st) - 1e-9);
+  const line = { color: '#B5B3B3', weight: 1, opacity: 0.7, interactive: false };
+  const label = (txt, ll, anchor) => L.marker(ll, { interactive: false, keyboard: false,
+    icon: L.divIcon({ className: 'grid-label', html: txt, iconSize: null, iconAnchor: anchor }) }).addTo(gridLayer);
+  for (let lat = Math.ceil(S / st) * st; lat <= N; lat += st) {
+    L.polyline([[lat, W], [lat, E]], line).addTo(gridLayer);
+    label(lat.toFixed(dec) + '\u00b0', [lat, W], [-4, 12]);
+  }
+  for (let lng = Math.ceil(W / st) * st; lng <= E; lng += st) {
+    L.polyline([[S, lng], [N, lng]], line).addTo(gridLayer);
+    label(lng.toFixed(dec) + '\u00b0', [S, lng], [-3, 16]);
+  }
+  if (PROPERTIES.length) {
+    L.rectangle(L.latLngBounds(PROPERTIES.map(p => [p.lat, p.lng])).pad(0.05),
+      { color: '#878787', weight: 1, dashArray: '4 4', fill: false, interactive: false }).addTo(gridLayer);
+  }
+}
+
+function showTileFree() {
+  if (gridLayer) return;
+  if (map.hasLayer(tiles)) map.removeLayer(tiles);
+  document.getElementById('map').classList.add('tile-free');
+  gridLayer = L.layerGroup().addTo(map);
+  drawGrid();
+  map.on('moveend', drawGrid);
+  const note = L.control({ position: 'bottomleft' });
+  note.onAdd = () => {
+    const d = L.DomUtil.create('div', 'tile-free-note');
+    d.textContent = 'Map tiles are not available here, so pins are shown on a latitude/longitude grid.';
+    return d;
+  };
+  note.addTo(map);
+}
+
+if (TILE_FREE) {
+  showTileFree();
+} else {
+  tiles.on('tileload', () => { tileLoaded = true; });
+  tiles.on('tileerror', () => { if (!tileLoaded) showTileFree(); });
+  tiles.addTo(map);
+  setTimeout(() => { if (!tileLoaded) showTileFree(); }, 8000);
+}
 
 const amenityColor = '#E80EDF'; // brand magenta highlights the special case
 const baseColor = '#878787'; // muted neutral for the default/unremarkable case
@@ -677,6 +742,10 @@ const markers = PROPERTIES.map(p => {
 });
 
 const markerLayer = L.layerGroup(markers).addTo(map);
+if (PROPERTIES.length) {
+  map.fitBounds(L.latLngBounds(PROPERTIES.map(p => [p.lat, p.lng])).pad(0.1), { maxZoom: 15 });
+  if (gridLayer) drawGrid();
+}
 
 function matchesFilters(p) {
   const chipOk = activeChips.has(String(p[CHIP_FIELD]));

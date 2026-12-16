@@ -9,15 +9,23 @@ Input can be EITHER:
     from an MCP tool's listings response — `json.dump(listings, open(...))`)
 The two subcommands auto-detect which one you passed by file extension.
 
+Records that already carry coordinates are used as they are and never
+geocoded: Wheelhouse listings return `location.latitude` /
+`location.longitude` (nested or flattened to `latitude` / `longitude`; other
+column names via --lat-col / --lng-col). Only records without them need a
+geocode.
+
 Workflow:
-  1) extract-addresses:  read the listings, strip unit/suite/floor noise
-     from each address to get a smaller set of "base addresses" (one per
-     building), and print them in batches of 10.
-  2) merge:               after you've geocoded each base address into a
-     {base_address: [lat, lng]} JSON mapping, merge that back onto every
-     original record, add small jitter so units in the same building don't
-     perfectly overlap on the map, and write the final records (all original
-     fields + lat + lng) as JSON + CSV.
+  1) extract-addresses:  read the listings, skip the ones that already have
+     coordinates, strip unit/suite/floor noise from the rest to get a smaller
+     set of "base addresses" (one per building), and print them in batches
+     of 10. Zero addresses means nothing needs geocoding.
+  2) merge:               use each record's own coordinates, or the
+     {base_address: [lat, lng]} geocode for records without them (the
+     geocodes file is optional when every record has coordinates), add small
+     jitter so units in the same building don't perfectly overlap on the
+     map, and write the final records (all original fields + lat + lng) as
+     JSON + CSV.
 
 Usage:
   python prepare_geodata.py extract-addresses listings.json \
@@ -25,6 +33,9 @@ Usage:
 
   python prepare_geodata.py merge listings.json geocodes.json \
       --address-col address --out-json final.json --out-csv final.csv
+
+  python prepare_geodata.py merge listings.json \
+      --address-col address --out-json final.json   # every record had coordinates
 """
 import argparse
 import csv
@@ -60,6 +71,28 @@ def load_records(path: str, skiprows: int = 0) -> list:
         for _ in range(skiprows):
             next(f, None)
         return list(csv.DictReader(f))
+
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def own_coord(r: dict, lat_col: str, lng_col: str):
+    """The record's own [lat, lng], or None. Reads flat columns first, then a
+    nested `location` object. 0,0 is treated as missing."""
+    lat, lng = _num(r.get(lat_col)), _num(r.get(lng_col))
+    loc = r.get('location')
+    if (lat is None or lng is None) and isinstance(loc, dict):
+        lat, lng = _num(loc.get('latitude')), _num(loc.get('longitude'))
+    if lat is None or lng is None or (lat == 0 and lng == 0):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return None
+    return [lat, lng]
 
 
 def require_column(records: list, col: str):
@@ -99,7 +132,11 @@ def cmd_extract_addresses(args):
     require_column(records, args.address_col)
 
     seen, addresses = set(), []
+    have = 0
     for r in records:
+        if own_coord(r, args.lat_col, args.lng_col):
+            have += 1
+            continue
         base = strip_unit(str(r.get(args.address_col) or ''))
         key = normalize_key(base)
         if key not in seen:
@@ -107,11 +144,15 @@ def cmd_extract_addresses(args):
             addresses.append(base)
 
     batches = [addresses[i:i + 10] for i in range(0, len(addresses), 10)]
-    out = {"total_rows": len(records), "unique_addresses": len(addresses), "batches": batches}
+    out = {"total_rows": len(records), "already_have_coordinates": have,
+           "unique_addresses": len(addresses), "batches": batches}
     with open(args.out, 'w', encoding='utf-8') as f:
         json.dump(out, f, indent=2)
 
-    print(f"{len(records)} rows -> {len(addresses)} unique base addresses -> {len(batches)} batches of <=10")
+    print(f"{len(records)} rows: {have} already have coordinates; "
+          f"{len(records) - have} need a geocode -> {len(addresses)} unique base addresses -> {len(batches)} batches of <=10")
+    if not addresses:
+        print("Nothing to geocode: run merge without a geocodes file.")
     print(f"Wrote {args.out}")
     print("\nNext: geocode each base address (one query per address, top hit only),")
     print("then build a JSON object mapping each base address string to its [lat, lng], e.g.:")
@@ -122,12 +163,15 @@ def cmd_merge(args):
     records = load_records(args.input_path, args.skiprows)
     require_column(records, args.address_col)
 
-    with open(args.geocodes_json, encoding='utf-8') as f:
-        geocodes = json.load(f)
+    geocodes = {}
+    if args.geocodes_json:
+        with open(args.geocodes_json, encoding='utf-8') as f:
+            geocodes = json.load(f)
 
+    owns = [own_coord(r, args.lat_col, args.lng_col) for r in records]
     bases = [strip_unit(str(r.get(args.address_col) or '')) for r in records]
 
-    missing = sorted(set(bases) - set(geocodes.keys()))
+    missing = sorted(set(b for b, o in zip(bases, owns) if not o) - set(geocodes.keys()))
     if missing:
         print(f"WARNING: {len(missing)} base addresses have no geocode entry:", file=sys.stderr)
         for m in missing[:20]:
@@ -139,8 +183,8 @@ def cmd_merge(args):
     # jitter duplicate coords (multi-unit buildings) so pins don't fully overlap
     seen = defaultdict(int)
     out = []
-    for r, base in zip(records, bases):
-        coord = geocodes.get(base)
+    for r, base, own in zip(records, bases, owns):
+        coord = own or geocodes.get(base)
         if not coord:
             continue
         lat, lng = float(coord[0]), float(coord[1])
@@ -179,15 +223,20 @@ def main():
     p1.add_argument('--address-col', default='Address')
     p1.add_argument('--skiprows', type=int, default=0)
     p1.add_argument('--out', default='addresses_batches.json')
+    p1.add_argument('--lat-col', default='latitude')
+    p1.add_argument('--lng-col', default='longitude')
     p1.set_defaults(func=cmd_extract_addresses)
 
     p2 = sub.add_parser('merge', help='Merge geocodes back onto the records, jitter, write final data')
     p2.add_argument('input_path')
-    p2.add_argument('geocodes_json', help='JSON: {base_address: [lat, lng], ...}')
+    p2.add_argument('geocodes_json', nargs='?', default=None,
+                    help='JSON: {base_address: [lat, lng], ...} for records without their own coordinates')
     p2.add_argument('--address-col', default='Address')
     p2.add_argument('--skiprows', type=int, default=0)
     p2.add_argument('--out-json', default='final_properties.json')
     p2.add_argument('--out-csv', default='final_properties.csv')
+    p2.add_argument('--lat-col', default='latitude')
+    p2.add_argument('--lng-col', default='longitude')
     p2.set_defaults(func=cmd_merge)
 
     args = p.parse_args()

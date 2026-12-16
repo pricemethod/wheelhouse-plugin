@@ -259,8 +259,8 @@ def main():
     g = a[a.index("--group") + 1] if "--group" in a else None
     today = dt.date.fromisoformat(a[a.index("--today") + 1]) if "--today" in a else dt.date.today()
     out = a[a.index("--out") + 1] if "--out" in a else os.path.join(out_dir, "mlos_report.html")
-    plan = json.load(open(os.path.join(out_dir, "mlos_plan.json")))
-    ev = json.load(open(os.path.join(out_dir, "mlos_evidence.json")))
+    plan = json.load(open(os.path.join(out_dir, "mlos_plan.json"), encoding="utf-8"))
+    ev = json.load(open(os.path.join(out_dir, "mlos_evidence.json"), encoding="utf-8"))
     if g is None:
         g = list(plan["groups"])[0]
     gp = plan["groups"][g]
@@ -349,7 +349,7 @@ def main():
         geo=json.dumps({"W": W, "H": H, "L": L, "R": R, "T": T, "H1": H1, "ymax": ymax}),
         mkt=json.dumps({str(k): v for k, v in mkt.items()}),
     )
-    open(out, "w").write(page)
+    open(out, "w", encoding="utf-8").write(page)
     print(out)
 
 

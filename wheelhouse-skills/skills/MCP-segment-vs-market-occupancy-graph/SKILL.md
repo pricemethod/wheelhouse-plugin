@@ -1,6 +1,6 @@
 ---
 name: MCP-segment-vs-market-occupancy-graph
-description: "Builds an interactive month-by-month occupancy line chart for one Wheelhouse portfolio segment against a market's high performers — current on-the-books position only, no last-year comparison — live through the connected Wheelhouse MCP, in Wheelhouse brand colors. Use for 'how are we pacing against the market right now', a current occupancy graph by month, or a two-line segment-vs-market chart. For a night-by-night view use MCP-occ-heatmap-segment-market; for pace vs. last year use MCP-stly-pacing-calculations."
+description: "Builds an interactive month-by-month occupancy line chart for one Wheelhouse portfolio segment against the high performers of a market (or of the neighborhoods its listings are in) — current on-the-books position only, no last-year comparison — live through the connected Wheelhouse MCP, in Wheelhouse brand colors. Use for 'how are we pacing against the market right now', a current occupancy graph by month, or a two-line segment-vs-market chart. For a night-by-night view use MCP-occ-heatmap-segment-market; for pace vs. last year use MCP-stly-pacing-calculations."
 ---
 
 # Segment vs. market occupancy graph (current only)
@@ -21,7 +21,8 @@ Both series toggle from the legend and the y-axis rescales to what is left on.
 Delivered as a self-contained HTML page (an artifact, where the client supports them).
 
 Needs the Wheelhouse MCP connected and at least one Pro tier listing in the
-chosen market - the market report is Pro-gated and returns nothing otherwise.
+chosen market - market and neighborhood reports are Pro-gated (otherwise empty,
+or a `404` "Market not accessible").
 No API key, no files, no cache.
 
 ## The benchmark is high performers
@@ -42,6 +43,14 @@ this skill has.
 The tier is a **subset** of the market's listings, so it is narrower and noisier
 than the whole market. Quote how narrow in the reply (see below).
 
+**Market or neighborhoods.** The default benchmark is the chosen market's high
+performers. The user can instead pick the high performers of **the neighborhoods
+the segment's listings are in** within that market (neighborhoods are called
+Sub-Markets in the Wheelhouse app): closer to the segment's own locations, but
+thinner. Offer it as an option in question 2 below; don't switch on your own.
+Label the series, eyebrow and footer "high performers in the segment's
+neighborhoods of `<market>`" so it can't be mistaken for the market line.
+
 ## Ask first - three things
 
 Ask all three together (in one question tool call, if your client has one). Don't start pulling until they
@@ -56,7 +65,10 @@ are answered.
    `wheelhouse_rmGetMarketReport` (takes a country; the segment's listings carry
    `location.country`). A single-market segment with one obvious answer can skip
    straight to it; say which one you used. A multi-market segment benchmarked
-   against one market is legitimate but must be said out loud.
+   against one market is legitimate but must be said out loud. In the same
+   question, offer the neighborhood alternative (see "Market or neighborhoods")
+   and say how many neighborhoods the segment's listings in that market cover
+   (count the distinct `neighborhood_id` values).
 3. **Which months.** Ask for calendar months. The market time series runs
    **3 years back to 1 year forward**, so a month more than ~12 months out has
    no benchmark at all. Three to six months reads best.
@@ -64,35 +76,84 @@ are answered.
 Unattended and unable to ask: use the default segment, its dominant market and
 the next four months, and state all three assumptions at the top of the reply.
 
+**No segment, or just one listing?** A saved segment isn't required. If the
+user wants one listing (or a few they name), or the account has no segments,
+resolve them with `wheelhouse_rmGetListings`, take the market from their
+`market_id`, and run Step 1 with `IDS` set to their `wheelhouse_id`s instead of
+the segment's. Never create a segment to get here: `wheelhouse_rmPostSegments` is
+a write to the user's account that this read skill doesn't need. Label the
+line with the listing's name (or "N listings") instead of a segment name.
+
 ## Step 1 - the segment, month by month
 
-`wheelhouse_rmGetSegmentAggregatedMetrics`, through the MCP's `execute` tool.
-One window only - no last-year loop.
+Read the segment's nights from its price calendars with
+`wheelhouse_rmBulkGetPriceCalendar` (up to 100 listings per call, **31 nights
+at most** per call) and roll them up per month, through the MCP's `execute`
+tool. Roll-up: `booked` = rows with `is_booked`, `bookable` = booked + rows with
+`is_available` (blocked nights are left out, which makes it adjusted occupancy),
+`occ_adj = booked / bookable`. Test `is_booked` before `is_available`, and count
+every row of a multi-unit listing (one row per unit per date).
 
 ```python
-SEG = 12345   # example value
-MONTHS = ["2026-09-01","2026-10-01","2026-11-01","2026-12-01"]
-out = {}
-for d in MONTHS:
-    r = await call_tool("wheelhouse_rmGetSegmentAggregatedMetrics",
-                        {"segment_id": SEG, "dates": [d]})
-    row = r["data"][0]
-    out[d] = {"occ_adj": row["occupancy_adjusted"],
-              "occ": row["occupancy"],
-              "booked": row["nights_booked"],
-              "bookable": row["nights_bookable"],
-              "calendar": row["nights_calendar"]}
-return out
+import datetime as dt
+SEG = 12345                                     # example value
+START, END = "2026-09-01", "2026-12-31"         # first night of the first month, last night of the last
+
+def unwrap(r):
+    return r["result"] if isinstance(r, dict) and "result" in r else r
+
+L, page = [], 1                                 # page until a short page
+while True:
+    r = unwrap(await call_tool("wheelhouse_rmGetSegmentListings",
+                {"segment_id": SEG, "exclude_inactive": True, "per_page": 100, "page": page}))
+    L += r
+    if len(r) < 100: break
+    page += 1
+hidden = sum(1 for x in L if x.get("is_hidden"))
+IDS = [str(x["wheelhouse_id"]) for x in L if not x.get("is_hidden")]   # hidden listings are still returned
+# No segment? Skip the paging above and set IDS to the listings' wheelhouse_ids (strings).
+
+out, fails, calls = {}, [], 0
+for i in range(0, len(IDS), 100):               # at most 100 listings per call
+    s, e = dt.date.fromisoformat(START), dt.date.fromisoformat(END)
+    while s <= e:
+        w = min(e, s + dt.timedelta(days=30))   # 31 nights per call
+        c = unwrap(await call_tool("wheelhouse_rmBulkGetPriceCalendar",
+              {"channel": "wheelhouse", "listing_ids": IDS[i:i + 100],
+               "start_date": str(s), "end_date": str(w)}))
+        calls += 1
+        fails += c.get("errors") or []          # listings it couldn't read; the rest still return
+        for blk in c.get("data") or []:
+            for n in blk.get("price_calendar") or []:
+                m = out.setdefault(n["stay_date"][:7], {"booked": 0, "bookable": 0})   # "2026-09", same key as step 2
+                if n.get("is_booked"):      m["booked"] += 1; m["bookable"] += 1
+                elif n.get("is_available"): m["bookable"] += 1
+        s = w + dt.timedelta(days=1)
+for m in out.values():
+    m["occ_adj"] = m["booked"] / m["bookable"] if m["bookable"] else None
+fails = list({f.get("listing_id"): f for f in fails}.values())   # one entry per listing, not per window
+return {"months": out, "fails": fails, "listings": len(IDS),
+        "hidden_skipped": hidden, "calendar_calls": calls}
 ```
 
-**`dates` takes an array but only honours the last entry.** Passing four dates
-returns one row - for the *last* month in the list, with no error and no hint
-that three were dropped. Call it once per month, in a loop, as above. This is
-the single most likely way to ship a chart of the wrong months.
+Four months is four calls per 100 listings and a few seconds. Report any
+listing in `fails` (it carries `listing_id`, `status` and `error`; it is left
+out of the line) and mention `hidden_skipped` if it isn't zero.
 
 Keep `booked` and `bookable` for every month. They go in the tooltip, and they
 are what tells a reader whether a low figure is a problem or three nights of
 noise.
+
+**Don't use `wheelhouse_rmGetSegmentAggregatedMetrics` (or the monthly KPIs) as
+the source.** In testing (December 2026) both reported fewer than half the
+booked nights for future months that the same listings' calendars and accepted
+reservations showed, with freshly computed stats. They are fine as a cross-check;
+if you use them, call once per month: `dates` takes an array but only honours
+the last entry, without an error.
+
+**One listing or a few named listings (no segment):** resolve them with
+`wheelhouse_rmGetListings`, set `IDS` to their `wheelhouse_id`s as strings, and
+run the same block without the paging.
 
 ## Step 2 - the benchmark
 
@@ -119,11 +180,64 @@ allm = await call_tool("wheelhouse_rmGetMarketTimeSeries",
 return {"updated_at": hi.get("updated_at"), "high": roll(hi), "whole": roll(allm)}
 ```
 
-**Do not pass the `metric` parameter.** Sending
-`metric=["occupancy_adjusted", ...]` returns rows containing only
-`nights_bookable` - the occupancy fields vanish, with no error. Omit `metric`
-entirely and take every field. If the market line comes back flat at zero, this
-is why.
+**Neighborhood benchmark (if the user picked it).** Same roll-up, but over the
+high-performer series of each neighborhood the segment's listings occupy in the
+chosen market, pooled by `nights_bookable` (so a bigger neighborhood counts for
+more, as days do within one series). Not bedroom-matched, like the market line.
+
+```python
+MARKET, START, END = 678, "2026-09-01", "2026-12-31"   # example values
+# NBS = distinct neighborhood_id values of the segment's listings in MARKET
+
+def unwrap(r):
+    return r["result"] if isinstance(r, dict) and "result" in r else r
+
+def roll_many(rowsets):
+    agg, days = {}, {}
+    for rows in rowsets:
+        for row in rows:
+            m = row["stay_date"][:7]
+            a = agg.setdefault(m, {"wb": 0.0, "woa": 0.0})
+            days.setdefault(m, set()).add(row["stay_date"])
+            nb = row.get("nights_bookable") or 0
+            a["wb"] += nb
+            a["woa"] += (row.get("occupancy_adjusted") or 0) * nb
+    return {m: {"occ_adj": v["woa"] / v["wb"] if v["wb"] else None,
+                "bookable_avg": v["wb"] / len(days[m])} for m, v in agg.items()}
+
+hi, whole, skipped, h = [], [], [], None
+for nb in NBS:
+    p = {"market_id": MARKET, "neighborhood_id": nb, "start_date": START, "end_date": END}
+    try:
+        h = unwrap(await call_tool("wheelhouse_rmGetNeighborhoodTimeSeries", dict(p, performance="high")))
+        w = unwrap(await call_tool("wheelhouse_rmGetNeighborhoodTimeSeries", p))
+    except Exception as e:                       # 404 "Market not accessible" = no Pro listing there
+        skipped.append([nb, str(e)[-160:]]); continue   # the end holds the reason
+    if not (h or {}).get("data"):
+        skipped.append([nb, "no high-performer rows"]); continue
+    hi.append(h["data"]); whole.append((w or {}).get("data") or [])
+return {"updated_at": (h or {}).get("updated_at"), "high": roll_many(hi),
+        "whole": roll_many(whole), "used": len(hi), "skipped": skipped}
+```
+
+Two calls per neighborhood at about 1–5 seconds each in testing (six
+neighborhoods took about 23 seconds in one run; three took about 29 seconds in
+another), so keep to about three neighborhoods per `execute` block and split
+beyond that; returning `rowsets` per block and
+pooling at the end gives the same result. If more than a dozen neighborhoods
+are involved, say it will take a few minutes, or suggest the market benchmark.
+Report `skipped` neighborhoods and how many of the segment's listings they hold;
+if they hold a large share, recommend the market benchmark instead. The chart
+needs no neighborhood names; if you show any (from
+`wheelhouse_rmGetMarketNeighborhoods`, whose ids and names sit in each GeoJSON
+Feature's `properties`), credit "© OpenStreetMap contributors".
+
+**Omit `metric`, or pass exactly one value.** The MCP keeps only the last value
+of an array parameter, with no error (checked live on 2026-12-15: a single
+`metric` returns that field, a list of two returns only the second). This
+roll-up needs both `occupancy_adjusted` and `nights_bookable`, so omit `metric`
+and take every field. If the market line comes back flat at zero, a `metric`
+list is the likely cause: only its last field came back.
 
 Weight each day by `nights_bookable`, never a plain mean of daily rates: market
 inventory moves day to day and an unweighted average quietly overweights thin
@@ -133,10 +247,12 @@ The second call (no `performance`) is the whole market, pulled **only** to
 compare `bookable_avg` so the reply can say how narrow the tier is. It never
 goes on the chart.
 
-Both calls fit one `execute` block for a four-to-six month window, which is the
-whole reason this skill is cheaper than the night-by-night heatmap. Watch the **30-second hard
-timeout** if the window is longer - split then. The sandbox has no standard
-library (any `import` raises) and `call_tool` may wrap results in
+The two market calls fit one `execute` block for a four-to-six month window
+(each takes several seconds). Blocks have timed out at **30 seconds** in earlier
+testing (longer ones have also finished, so the limit may vary): split when a
+block would run longer. The sandbox has basic
+standard-library modules (`asyncio`, `datetime`, `json`, `math`, `re`,
+`statistics`) but no third-party packages, and `call_tool` may wrap results in
 `{"result": ...}`.
 
 `bedrooms` and `property_type` are available if the user asks for a
@@ -202,8 +318,8 @@ legend, the table and the one-line footer. Everything else - interpretation
 
 ## Read it out in the chat
 
-Name the benchmark in the first sentence: high performers in `<market>`, not
-the whole market. Then which months the segment leads, which it trails, and
+Name the benchmark in the first sentence: high performers in `<market>` (or in
+the segment's neighborhoods of `<market>`), not the whole market. Then which months the segment leads, which it trails, and
 where the gap is widest. Then the caveats that did not go on the page:
 
 - **How narrow the benchmark is** - quote the tier's average `nights_bookable`
@@ -228,22 +344,34 @@ stay, listing quality or a calendar opened late - offer
 
 ## When it comes back wrong
 
-- **One month of segment data instead of all of them** - `dates` was passed as
-  an array. Loop one date per call.
+- **Segment line far below the calendars** - the segment aggregate or monthly
+  KPIs were charted instead of the Step 1 calendar roll-up; they can undercount
+  future booked nights. (If you cross-check with the aggregate and get one month
+  back instead of several, `dates` was passed as an array: one date per call.)
 - **Market line flat at zero, or only `nights_bookable` in the rows** - the
   `metric` parameter was passed. Omit it.
 - **Market data empty** - no Pro tier listing in that market, or the window
   falls outside 3 years back / 1 year forward.
+- **`404` "Market not accessible"** on a market or neighborhood series - the
+  account has no Pro listing in that market. Expected: say so, and pick a
+  covered market or drop those neighborhoods (and say how many listings they
+  hold).
+- **`400` "The date range may cover at most 31 nights"** - a bulk calendar call
+  was longer than 31 nights; split the window.
+- **Neighborhood line far noisier than expected** - a neighborhood's
+  high-performer tier can be very thin. Quote `bookable_avg` against the whole
+  neighborhoods' figure, and offer the market benchmark.
 - **Benchmark looks suspiciously like the whole market** - the whole-market
   call's result was charted instead of the `performance: "high"` one. They are
   two variables in the same block; check which one reached the page.
 - **`TimeoutError ... > 30s`** - too many calls in one `execute` block. Split
   it; don't retry unchanged.
-- **`ModuleNotFoundError`** - an `import` crept into an `execute` block.
-- **Segment occupancy higher than the app shows** - check `occupancy` vs
-  `occupancy_adjusted`. Adjusted excludes blocked nights and is the right
-  like-for-like against the benchmark's `occupancy_adjusted`; mixing the two
-  inflates one side.
+- **`ModuleNotFoundError`** - an import of a module the sandbox doesn't have
+  (anything beyond basic standard-library modules).
+- **Segment occupancy differs from the app** - the Step 1 figure is adjusted
+  occupancy (blocked nights excluded), the right like-for-like against the
+  benchmark's `occupancy_adjusted`; the app may be showing unadjusted
+  occupancy, or monthly stats that undercount (see Step 1).
 - **Four lines on the page** - last year crept in. This skill is two series.
 
 ## Feedback to Wheelhouse

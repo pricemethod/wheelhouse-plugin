@@ -26,7 +26,8 @@ No unattended run of a script built from this skill ever writes without the clie
 ## Base URL, auth, endpoints (verified against the live RM API docs)
 
 - **Base URL:** `https://api.usewheelhouse.com/ss_api/v1`
-- **Auth header:** `X-Integration-Api-Key: <key>`. The key belongs in the client's own environment/config — never ask them to paste it into chat, and never hardcode it in a generated script. Reference it as an environment variable (e.g. `WHEELHOUSE_RM_API_KEY`) in every script.
+- **Auth header:** `X-Integration-Api-Key: <key>`.
+- **API key:** before writing the script, ask the client where it will run, and use the method that fits. An environment variable (e.g. `WHEELHOUSE_RM_API_KEY`) suits servers, containers, CI and most schedulers. A key file read from a path the client passes in (e.g. `--key-file path/to/key`) suits a desktop or a synced working folder. Support the one they choose; if they aren't sure, support both, checking the environment variable first and then the key file, and stop with a plain error if neither is set. Never take the key itself as a command-line value, never ask the client to paste it into chat, never print or log it, and never hardcode it in a script. Keep a key file out of version control.
 - **Read-only keys:** allow `GET`/`HEAD`/`OPTIONS` and non-mutating `POST` (preview) only. `PUT`/`DELETE` return `403`. If a script hits `403` on the actual write step, tell the client plainly: their key may be read-only, and point them to Account → API Key in the Wheelhouse app to check or generate a read-write key. (A `403` inside a batch write's `errors[]` tuple is different — a per-listing access refusal, e.g. a restricted editor; see "Batch results".)
 - **Single-listing write:** `PUT /preferences/{listing_id}?channel={channel}`
 - **Batch write:** `PUT /preferences?channel={channel}`, body `{"listing_preferences": [{listing_id, ...fields}, ...]}`. Response: `updated_preferences[]` (one full preferences object per listing that succeeded, each with its own `warnings` array) plus, on `207` (some failed) or `424` (all failed), `errors[]` — each error a positional tuple `[listing_id, message, http_code]` (e.g. `["1234567890", "Listing not found", 404]`). See "Batch results" below.
@@ -46,21 +47,22 @@ Every call needs `listing_id` **and** `channel` together, sourced from a prior `
 |---|---|---|
 | Pricing Engine | Base price | `base_price`, `base_price_adjustment` |
 | Pricing Engine | Seasonality | `seasonality_adjustment` |
-| Pricing Engine | Day of week | `day_of_week` |
-| Pricing Engine | Last minute | `last_minute_discount` |
+| Pricing Engine | Day of week | `day_of_week` (see "`day_of_week` types") |
+| Pricing Engine | Last minute | `last_minute_discount` (incl. `curves`, `smooth`) |
 | Pricing Engine | Far future | `far_future_premium` |
 | Pricing Engine | Gaps & Adjacencies (pricing) | `gap_night` — pricing-only, distinct from the `gap`/`adjacency` rule *types* under Minimum Stays |
-| Model Weights | Demand sensitivity | `demand_sensitivity_rules` |
-| Model Weights | Historical anchoring | `historical_anchoring_rules` |
+| Pricing Engine | Local events (formerly "Demand sensitivity") | `demand_sensitivity_rules` |
+| Model Weights | Historical protections (formerly "Historical anchoring") | `historical_anchoring_rules`, `historical_anchoring_mode`, `historical_anchoring_price_source` (`observed` default / `posted` / `posted_with_fallback`) |
+| Operations | Asking Rate (+Est. Fees) | `fee_adjustments` (`total_fee_percentage`, `auto_update`) — replaced as a whole object |
 | Limits | Maximum prices | `maximum_price_rules_v3` |
 | Limits | Minimum prices | `minimum_price_rules_v3`, `min_min_price` (absolute floor) |
 | Operations | Minimum stays | `minimum_stay_rules_v3`, `min_min_stay` (absolute floor), `min_stays_enabled` |
-| Operations | Length of stay pricing | `long_term_discounts`, `weekly_discount`, `monthly_discount` |
+| Operations | Length of stay pricing | `long_term_discounts`, `weekly_discount`, `monthly_discount` — **sign depends on the listing**, see "Length-of-stay discount sign" |
 | Calendar Pacing | Occupancy pacing | `occupancy_pacing` |
 | Configuration | Events & Seasons | `custom_date_ranges` — see xContext-events-seasons-api before writing here |
-| (top-level) | Check-in/check-out | `checkin_checkout` (`check_in_rules`, `check_out_rules`) |
+| (top-level) | Check-in/check-out | `checkin_checkout` (`active`, `auto_adjust`, `check_in_rules`, `check_out_rules`) — **the whole object is replaced**, see Fetch-then-merge |
 | (top-level) | Automatic rate posting | `automatic_rate_posting_enabled` |
-| (top-level) | Price model | `price_model` — pass through explicitly, never switch a listing's active model unless the client asks |
+| (read option) | Price model | `price_model` / `price_model_id` — **not a stored preference**, only a parameter on preview and recommendation reads. Omit both by default (that prices with the listing's active model, which is what posts). `current` means the model a listing gets without a pick of its own and can differ from its active model. For a specific model, list `GET /price_models` and pass `price_model_id`; `price_model=opt_in` returns `400` when several opt-in models exist. A script can't switch a listing's model: that's done in the Wheelhouse app. |
 
 ## Rule-array shapes (identical to xContext-preferences, reproduced here)
 
@@ -82,6 +84,29 @@ Per-type shape a script must build correctly:
 - `gap` (minimum-stay/long-term-discount only): `{type, gap_enabled: true (required literal), days_before?, days_after?, gap_flexibility?, value?}`. Orphan gap nights only.
 
 `day_of_week_values`/`day_of_week_adjustments` are always length 7; a `null` entry falls through to the next-lower-precedence rule for that day, not zero. **`priority` is read-only everywhere** — never generate or set it; the server assigns it from `type` and ignores any submitted value.
+
+### Dials, curves and smoothing (identical to xContext-preferences)
+
+- `seasonality_adjustment`, `day_of_week`, `last_minute_discount`, `far_future_premium` and `gap_night` can be `{"type": "DIAL", "value": <whole number>}`; `0` = `REC`. Ranges: `day_of_week` `-99`..`100`, the others `-100`..`100` (outside → `400`). Base price dial = `base_price_adjustment` 1 + position/100 (`-99`..`100`); Local events dial = `demand_sensitivity_rules` `global` value 100 + position. See xContext-preferences "Dials" for what each position means.
+- `PUT /preferences/{listing_id}/{setting}` with `{"type": "DIAL", "value": n}` (or a preset) sets one of those five plus `base_price_adjustment`; it keeps `last_minute_discount.curves`. Moving `day_of_week` to a dial or preset drops its `rules` (verified 2026-12-15): print them as removed in the dry-run. Likewise a base price preset or dial clears a fixed `base_price` (verified 2026-12-15): if the fetched `base_price` is a number, print "fixed base price removed" in the dry-run.
+- Treat a fetched `DIAL` as the client's setting: never reset it unless asked. Print positions in words in the dry-run.
+- `last_minute_discount.curves: "inventory"` = Listing-specific. A body that rewrites `last_minute_discount` without `curves` turns it off: copy the fetched `curves`. Same for `smooth` on seasonality / last minute / far future.
+- Preview returns `min_stay` and `min_price` on each day, so the dry-run can show min-stay effects too.
+
+### `day_of_week` types (identical to xContext-preferences)
+
+- `REC` is the market's day-of-week pattern; `CON`/`AGG` adjust it. Sent without `rules`, `CON`/`AGG` store the matching preset rule.
+- `ADJ` keeps the market's pattern and multiplies your `rules` on top (`1.1` = 10% higher). `CUS` **replaces** the market's pattern with your `rules`.
+- Never turn a fetched `DIAL` into a preset or `ADJ`/`CUS` unless asked. Generate `ADJ` when the client wants to raise or lower specific days; `CUS` only when they explicitly want to drop the market pattern (say so in the dry-run). Never change a fetched `type` unless asked: a listing saved as `CUS` before `ADJ` existed reads back as `ADJ`.
+- `seasonality_adjustment` also has `ADJ` and `CUS`; `last_minute_discount` / `far_future_premium` apply rules only under `CUS`.
+
+### Length-of-stay discount sign (identical to xContext-preferences)
+
+Read `supported_settings.long_term_discount_type` before generating `weekly_discount`, `monthly_discount` or `long_term_discounts.rules` values:
+- `simple`: 0–100, positive = discount.
+- `complex`: **signed** — `-10` = 10% discount, `10` = 10% **premium**. Write a discount as a negative number.
+- `rules`: may be signed; the API doesn't say which. If any stored value is negative, treat it as signed; otherwise stop and ask the client to confirm in the Wheelhouse app.
+- The dry-run diff states each value in words ("10% discount on 7+ nights" / "10% premium"), never as a bare number.
 
 ## Rule hierarchy (identical to xContext-preferences, reproduced here — get this wrong and a script writes a rule that's silently shadowed or silently shadows something the client relies on)
 
@@ -105,7 +130,7 @@ Per-type shape a script must build correctly:
 Not every channel (PMS/integration connection) supports every setting. A setting the channel can't act on is **silently discarded on write — the request still returns success.**
 
 - **Before generating a write:** check `supported_settings` (`{checkin_checkout, min_stays, long_term_discounts, long_term_discount_type}`) on the fetched listing/preferences object. A `false` value means the write would be dropped even though it succeeds — the dry-run diff must flag this explicitly for any in-scope setting rather than proceeding silently.
-- **After any real write:** check the response's `warnings` array (present, possibly empty, on every response — no null check needed). Each entry names the setting that wasn't applied and why (`not_supported_by_channel` or `partially_supported_by_channel`). Print this and treat a non-empty result as a partial-failure condition worth a non-zero exit or an explicit log flag, not something a `200` status silently absorbs.
+- **After any real write:** check the response's `warnings` array (present, possibly empty, on every response — no null check needed). Each entry names the setting that wasn't applied and why (`not_supported_by_channel`, `partially_supported_by_channel`, or `not_supported_for_multi_unit` — that last one means the setting **was stored** but has no effect on a multi-unit listing, e.g. `gap_night`). Print this and treat a non-empty result as a partial-failure condition worth a non-zero exit or an explicit log flag, not something a `200` status silently absorbs.
 
 ## Rate limiting (script-specific concerns) — read the ceiling live, never hardcode it
 
@@ -119,12 +144,16 @@ The request-rate ceiling has already changed once (an earlier 20/min raised to t
 
 ## Fetch-then-merge in script form
 
-Same rule as xContext-preferences: any rule-array field (`minimum_price_rules_v3`, `maximum_price_rules_v3`, `minimum_stay_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`, `custom_date_ranges`, and the arrays nested in `checkin_checkout`/`day_of_week`/`last_minute_discount`/`far_future_premium`/`seasonality_adjustment`/`long_term_discounts`) is **fully replaced** on `PUT`, never merged server-side. A script must:
+Same rule as xContext-preferences: any rule-array field (`minimum_price_rules_v3`, `maximum_price_rules_v3`, `minimum_stay_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`, `custom_date_ranges`, and the arrays nested in `day_of_week`/`last_minute_discount`/`far_future_premium`/`seasonality_adjustment`/`long_term_discounts`) is **fully replaced** on `PUT`, never merged server-side. A script must:
 
 1. `GET` current preferences.
 2. Build the new array in memory: existing rules the client wants to keep, plus the new/changed rule(s), minus any the client explicitly wants removed.
 3. Diff *that assembled array* against the current one when printing the dry-run output — a client reviewing the diff needs to see "rule X unchanged, rule Y added, rule Z would be dropped if you don't keep it," not just "array replaced."
 4. Never assemble a rule-array write from only the new rule — this is the single most common way an unattended script silently deletes a client's existing rules, and it's worse here than in the interactive skill because there's no confirmation step to catch it before it posts.
+
+**`checkin_checkout` is replaced as a whole object.** When it's in scope, send the full fetched object — `active`, `auto_adjust`, `check_in_rules` and `check_out_rules` — with the change applied, and show all four keys in the dry-run. A body missing either rules array is rejected (`400`); an omitted `active` is stored as `false`, silently switching check-in/check-out off. An empty `check_out_rules` means check-out is unrestricted.
+
+**`day_of_week` and `gap_night`:** include them only when the client is changing them. If `day_of_week` is in scope and the fetched object is `CON`/`AGG` with empty or null `rules`, sending it stores the preset rule and can change prices: call `POST /preferences/{id}/preview` and print the price change in the dry-run.
 
 **Build the request body as a plain dict/JSON object, never from a generated client or model class.** The OpenAPI PUT body declares defaults — `[]` for every rule array (`minimum_stay_rules_v3`, `minimum_price_rules_v3`, `maximum_price_rules_v3`, `demand_sensitivity_rules`, `historical_anchoring_rules`, `custom_date_ranges`), `0` for `min_min_price`, `min_min_stay`, `weekly_discount`, `monthly_discount`, and empty objects for `long_term_discounts` and `occupancy_pacing`. Clients generated from that schema (openapi-generator, pydantic models, etc.) often serialize those defaults for fields you never set, which would replace stored rule arrays with empty ones and zero the floors. So the body must contain **only the keys being changed** — each rule-array key carrying its full merged array from steps 1–2 — and nothing else. The dry-run must print **the exact JSON body that will be sent** (per listing for a batch), not just the human-readable diff, so the client can see no unintended key is in it; `--apply` re-prints that same body immediately before the request.
 
@@ -154,7 +183,7 @@ usage: preferences_update.py [--apply] [--send-feedback DRAFT.json] [--listing L
 
 ## Running from a scheduled/unattended task
 
-If this script is wired into a scheduled task and depends on a mounted local directory (a `--config` file, an API-key file, an output/log location), the mount does not carry over between scheduled runs — each fresh run needs to re-mount that directory as its first step via `request_cowork_directory` before touching anything in it. Because this skill is write-capable: **if the mount step fails or the expected file isn't found, the script must stop and report that plainly rather than proceed** — a failed mount is not a safe condition to guess past when the run is about to make real writes to Wheelhouse. Never let a missing `--config` silently fall through to some default "change nothing" behavior that looks like success; fail loudly.
+Whatever runs the schedule (cron, Windows Task Scheduler, a CI job, a cloud function, or an AI client's scheduled tasks), each run must be able to reach the API key, the `--config` file and the log location on its own: nothing from an earlier run or chat carries over. Some clients grant a scheduled run access to a local folder only when it asks again each time (for example, Claude's Cowork mode re-mounts the folder with `request_cowork_directory` as the run's first step); follow whatever the client requires. **If the key, the config or the folder isn't available, the script must stop and report that plainly rather than proceed** -- never let a missing `--config` fall through to a default that looks like success. This skill writes to Wheelhouse, so a missing file is never a safe condition to guess past.
 
 ## Feedback to Wheelhouse
 
@@ -163,7 +192,7 @@ If a Wheelhouse RM API call misbehaves in a way the docs don't explain, offer to
 - **Report** one issue per item: an error or status code the docs don't explain, or a result that contradicts the docs or itself (`bug`); docs or a tool description that were unclear or wrong and led to a guess or a mistake (`confusing_docs`); something the user needed that no tool or field can do (`missing_capability`). Never send `praise`.
 - **Don't report** expected behavior (a `403` on a read-only key, a `429` with `Retry-After`, a documented `warnings` entry), the user's own input mistakes, or data that is simply absent from the account.
 - **Write it for someone who wasn't in this conversation:** the tool or endpoint called and its key parameters, what came back, and what you expected and why (quote the doc line if you have it). Set `endpoint` to the method and path when you know it (e.g. `GET /listings/{listing_id}/custom_rates`); otherwise name the MCP tool in the message. Set `listing_id` when the issue is about one listing. At most 4,000 characters. Leave out guest names, contact details and other personal data, API keys and tokens, and any account figures the issue doesn't need.
-- **Scripts never send feedback on their own.** When a call fails or returns something the docs don't explain, the script stops as described above and also prints a `FEEDBACK DRAFT` block (`category`, `endpoint`, `listing_id`, `message`) built from the request and response, with the API key and any personal data left out. Feedback goes to Wheelhouse only after the user has read the draft and said yes: in a chat session with the Wheelhouse MCP connected, send it with `wheelhouse_rmPostFeedback`; otherwise the script's `--send-feedback <draft.json>` mode posts it to `POST /feedback` (same base URL and `X-Integration-Api-Key` header, key read from the key file; read-only keys are accepted). An unattended run only saves the draft next to its log for the user to review.
+- **Scripts never send feedback on their own.** When a call fails or returns something the docs don't explain, the script stops as described above and also prints a `FEEDBACK DRAFT` block (`category`, `endpoint`, `listing_id`, `message`) built from the request and response, with the API key and any personal data left out. Feedback goes to Wheelhouse only after the user has read the draft and said yes: in a chat session with the Wheelhouse MCP connected, send it with `wheelhouse_rmPostFeedback`; otherwise the script's `--send-feedback <draft.json>` mode posts it to `POST /feedback` (same base URL and `X-Integration-Api-Key` header, key read the same way as the script's other calls; read-only keys are accepted). An unattended run only saves the draft next to its log for the user to review.
 - After sending, pass on the `note` from the response. Nobody replies to feedback, so don't promise a fix or an answer. Each user can send 30 items an hour and 100 a day; on a `429` from `/feedback`, stop sending feedback and don't retry.
 
 In this skill, watch especially for:

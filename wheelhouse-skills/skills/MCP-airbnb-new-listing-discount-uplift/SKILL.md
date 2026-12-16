@@ -19,7 +19,10 @@ Check Airbnb's current terms before relying on the 20% figure and the 3-booking 
 | THRESHOLD | 3 Airbnb reservations | When to revert. |
 
 - Scaling: scaled = int(value x UPLIFT + 0.5) (round half up to whole currency units).
-- Airbnb match: `source_name` contains "airbnb", case-insensitive. This is an expected value, not confirmed against the API docs: check it against the distinct `source_name` values the report lists (step 3) before the first APPLY run. Cancelled reservations COUNT toward the threshold (Airbnb's promotion is generally tied to bookings received; confirm against Airbnb's current terms). Count every reservation returned for the listing, all pages (per_page 100, increment page until fewer than 100 come back).
+- Airbnb match: `source_name` contains "airbnb", case-insensitive. This is an expected value, not confirmed against the API docs: check it against the distinct `source_name` values the report lists (step 3) before the first APPLY run. Count reservations with status `Accepted`, plus `Canceled`: cancelled bookings COUNT toward the threshold (Airbnb's promotion is generally tied to bookings received; confirm against Airbnb's current terms). Never count `Declined`, `Expired`, `Pending` or `Ignored`: those requests never became bookings. Read every reservation for the listing, all pages (per_page 100, increment page until fewer than 100 come back).
+- Unlabeled reservations: some PMS connections send `source_name` = `nodata` (or empty/null) for some or all reservations.
+  - If at least one of the listing's reservations carries an OTA source (any non-empty value other than `nodata`), the connection does classify bookings, so a `nodata` reservation is a real booking that did not come from an OTA. Do NOT count it as Airbnb.
+  - If none of the listing's reservations carries a source (every one is `nodata`/empty), the connection does not classify bookings and the Airbnb count cannot be known. Report the listing as `WAITING (source unknown, n unlabeled)`; once the unlabeled count reaches THRESHOLD, FLAG it for the user to decide on the revert instead of waiting silently. Never revert on unlabeled reservations alone, and never apply a guessed count.
 - Note categories: every note this job writes uses category ["base_price","minimum_price"]. No start/end dates.
 - NOTES ARE NEVER ARCHIVED OR DELETED by this job. They stay active and visible in Wheelhouse as a permanent record.
 - Two kinds of notes are written on each listing:
@@ -57,35 +60,39 @@ The base rate is managed as a FIXED base_price both when applying and when rever
    - A note whose description starts with `NLU-LEDGER ` AND status active -> LIVE uplift
    - Otherwise, any note starting `NLU-LEDGER-REVERTED ` or an archived note starting `NLU-LEDGER` -> previously reverted
    - No ledger note of either kind -> APPLY candidate
-   Then: no ledger -> APPLY candidate; previously reverted and no LIVE note (tag has come back) -> FLAG for the user, do not apply; LIVE with Airbnb count < THRESHOLD -> WAITING (report n of THRESHOLD); LIVE with Airbnb count >= THRESHOLD -> REVERT candidate.
-3. Report the distinct source_name values seen across the listing's reservations (so the Airbnb string can be verified).
+   Then: no ledger and Airbnb count < THRESHOLD -> APPLY candidate; no ledger and Airbnb count >= THRESHOLD -> SKIP (report "already past threshold", no write); previously reverted and no LIVE note (tag has come back) -> FLAG for the user, do not apply; LIVE with no source labels on any reservation -> WAITING (source unknown), or FLAG once the unlabeled count reaches THRESHOLD (see Settings); LIVE with Airbnb count < THRESHOLD -> WAITING (report n of THRESHOLD); LIVE with Airbnb count >= THRESHOLD -> REVERT candidate.
+3. Report the distinct source_name values seen across the listing's reservations, with a count for each, including `nodata`/empty (so the Airbnb string and the unlabeled share can be checked), and the Airbnb reservations by status.
 
 ## Apply (listing has no ledger note)
 Minimums: for every rule in minimum_price_rules_v3, scale `value` when not null, and scale every non-null entry of `day_of_week_values` (leave nulls as null). Keep all other rule fields as fetched.
 Steps (APPLY mode):
 (a) `wheelhouse_rmPostNote` the LEDGER note FIRST, category ["base_price","minimum_price"]: `NLU-LEDGER ` + JSON {"v":1,"listing_id","channel","uplift":UPLIFT,"applied_at":ISO date,"original":{"base_price_raw":<null or number as fetched>,"effective_base":E,"base_price_adjustment":<as fetched>,"minimum_price_rules_v3":<as fetched>},"uplifted":{"base_price":U,"minimum_price_rules_v3":<scaled>}}
 (b) `wheelhouse_rmPutPreferences` with base_price=U and the full scaled minimum_price_rules_v3. Read `warnings` in the response and report any.
-(c) GET preferences again and verify base_price == U and the rules equal the scaled rules; GET price recommendations and confirm prices rose about 25%.
+(c) GET preferences again and verify base_price == U and the rules match the scaled rules (see "Comparing rules"); GET price recommendations and confirm prices rose about 25%.
 (d) Only after (c) passes, `wheelhouse_rmPostNote` the ACTIVITY note, category ["base_price","minimum_price"], plain text in this form:
    `New listing uplift APPLIED <YYYY-MM-DD> (automated). Airbnb's 20% new-listing discount is offset with a 25% uplift. BEFORE: base price $<E> (<fixed|recommended base>), minimums <describe each rule, e.g. global $79; Fri/Sat $150; within 30 days $80>. AFTER: base price $<U> (fixed), minimums <scaled values>. This reverts automatically after 3 Airbnb reservations; original values are stored in the NLU-LEDGER note.`
-If a step fails after the ledger note was written, mark that note reverted in place (prefix change, see Revert) so state stays consistent, and report. Never delete it.
+If a step fails before (b) was sent, mark the ledger note reverted in place (prefix change, see Revert) and report. If anything fails after (b) was sent, restore first: PUT base_price = `original.base_price_raw` if it was not null (with `base_price_adjustment` as fetched), otherwise `original.effective_base`, plus the full `original.minimum_price_rules_v3` from the ledger; then GET to verify. Only after a verified restore, mark the ledger note reverted. If the restore also fails, leave the note LIVE and FLAG the listing for the user with both sets of values. Never delete the note.
+
+## Comparing rules
+The server rewrites rules on save: `priority` is assigned by the server (and may be fractional), and unset fields such as `days_before`/`days_after` can come back as `null`. So whenever this job compares rule arrays (step (c), the revert guard, the revert verification), compare only `type`, `value`, `day_of_week_values`, `months`, `start_date`, `end_date`, `yearly`, `id`, `days_before` and `days_after`, rule by rule in order; ignore `priority` and every other field, and treat `null` and missing as equal.
 
 ## Revert (LIVE ledger note and Airbnb count >= THRESHOLD)
 1. Parse the ledger JSON from the LIVE note. GET live preferences.
-2. Guard: live base_price must equal ledger.uplifted.base_price and live minimum_price_rules_v3 must equal ledger.uplifted.minimum_price_rules_v3. If anything differs, someone edited it: do NOT write. FLAG for the user with both sets of values. Leave the tag and note in place.
-3. Otherwise (APPLY mode): PUT base_price = ledger.original.effective_base (fixed) and the full ledger.original.minimum_price_rules_v3; GET to verify both match; then `wheelhouse_rmGetTags` and `wheelhouse_rmPutTags` with overwrite=true and every remaining tag name (all except the uplift tag) to remove the tag; `wheelhouse_rmGetTags` again to verify the other tags are intact.
+2. Guard: live base_price must equal ledger.uplifted.base_price and live minimum_price_rules_v3 must match ledger.uplifted.minimum_price_rules_v3 (see "Comparing rules"). If anything differs, someone edited it: do NOT write. FLAG for the user with both sets of values. Leave the tag and note in place.
+3. Otherwise (APPLY mode): PUT base_price = ledger.original.effective_base (fixed) and the full ledger.original.minimum_price_rules_v3; GET to verify both match (see "Comparing rules"); then `wheelhouse_rmGetTags` and `wheelhouse_rmPutTags` with overwrite=true and every remaining tag name (all except the uplift tag) to remove the tag; `wheelhouse_rmGetTags` again to verify the other tags are intact.
 4. Mark the ledger note reverted IN PLACE (do not archive): `wheelhouse_rmPutNote` with the same note_id and description = `NLU-LEDGER-REVERTED ` + the original JSON with "reverted_at":ISO date added. Status stays active.
 5. Post a REVERT activity note, category ["base_price","minimum_price"]:
    `New listing uplift REVERTED <YYYY-MM-DD> (automated) after <n> Airbnb reservations. Restored base price $<E> (fixed) and minimums <original values>. Previous (uplifted) values were base $<U>, minimums <uplifted values>. <tag name> tag removed.`
    Do not start this note with NLU-LEDGER.
 
 ## Report (always, concise table)
-Per listing: title, id, action (APPLIED / WAITING n of 3 / REVERTED / FLAGGED / WOULD APPLY / WOULD REVERT), old -> new base (effective values, fixed) and minimums, Airbnb count, distinct source_name values, and whether the notes were posted. End with counts and any errors or flags needing the user's attention. Say clearly whether the run was DRY RUN or APPLY.
+Per listing: title, id, action (APPLIED / WAITING n of 3 / REVERTED / FLAGGED / SKIPPED (already past threshold) / WOULD APPLY / WOULD REVERT), old -> new base (effective values, fixed) and minimums, Airbnb count, distinct source_name values, and whether the notes were posted. End with counts and any errors or flags needing the user's attention. Say clearly whether the run was DRY RUN or APPLY.
 
 ## Known limits
 - If someone removes the tag by hand while the uplift is live, the listing leaves the segment and the uplift will not auto-revert. Remind the user in reports to revert by hand or re-tag in that case.
 - While the fixed base is in place the listing does not follow Wheelhouse's recommended base; this is intended, and it stays fixed after revert.
 - The Airbnb source_name string is an assumption until confirmed from a report on a real Airbnb listing.
+- Listings on a connection that sends no source labels can't be counted automatically: the job flags them rather than reverting, and the user decides.
 - Do not edit or delete a LIVE ledger note by hand: the job cannot undo that listing's uplift without it.
 
 ## Feedback to Wheelhouse

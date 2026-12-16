@@ -26,25 +26,37 @@ Market numbers and listing numbers are on different bases. Before comparing or d
 
 The down-conversion is an approximation. It assumes comparable listings carry a fee mix like this listing's, and the market's real fee share is unknowable. Say so when it matters, such as short-stay markets where amortized cleaning per night is large, or a listing whose fee structure is unusual.
 
-**The fee setting.** The estimate comes from the listing's **Asking Rate (+Est. Fees)** setting (`fee_adjustments`): a **Total Fee Percentage** (`total_fee_percentage`) that the user enters, or that **Auto-update fee percentage** (`auto_update`) refreshes weekly. Auto-update uses the median fee share (fees ÷ rent) of recent bookings, and bookings with no fees count as 0%. Wheelhouse's estimate (`fallback=estimate`) is derived from reservation history: fees relative to revenue, length of stay, and fee structures. It is generally good, but it breaks down when a listing has little or no reservation history. The estimate is used only to add fees onto asking and recommended prices. Booked-night figures always use actual reservation fees.
+**The fee setting.** The estimate comes from the listing's **Asking Rate (+Est. Fees)** setting (`fee_adjustments`): a **Total Fee Percentage** (`total_fee_percentage`) that the user enters, or that **Auto-update fee percentage** (`auto_update`) recalculates weekly from the fees on the listing's recent reservations. Wheelhouse's estimate (`fallback=estimate`) is the percentage auto-update would set, estimated from the same recent reservations. *Not confirmed in the API docs:* exactly how that percentage is calculated (for example a median or a mean, and whether bookings with no fees count as 0%). Don't explain an odd estimate by a specific formula; compare it with the fee share of a few recent reservations (`(total_price - taxes - nightly_subtotal) / nightly_subtotal`) instead. It is generally good, but it breaks down when a listing has little or no reservation history. The estimate is used only to add fees onto asking and recommended prices. Booked-night figures always use actual reservation fees.
 
 **Always flag when the setting is not configured.** `fee_impact_calendar` reports `source`: `setting` (configured), `estimate` (Wheelhouse-derived), or `none` (multiplier 1.0). A real fee share of 0% is rare. A value of `none`, a 0% setting, or a `null` `fee_adjustments` most likely means the user hasn't set it up or turned it on. When you see one, tell the user, explain that market comparisons will be rent vs. all-in until it is set, and suggest setting a value or turning on auto-update. Also mention when an estimate rests on little reservation history. State which source every conversion used.
 
 ## Like-for-like checks
 
 - **Asking vs. booked.** Neighborhood and market asking rates are list prices. ADR is what booked. Don't compare listing ADR with market asking rates, or the reverse.
-- **Night population.** Listing `asking_rate` averages booked and available nights. Market `asking_rate_w_fees` covers available nights only, so match it with `asking_rate_available`.
+- **Night population.** Listing `asking_rate` averages booked and available nights. Market `asking_rate_w_fees` is a list price, and is generally taken to cover available (unbooked) nights, so match it with `asking_rate_available`. *Not confirmed in the API docs:* which nights the market figure covers. If a comparison depends on it, say so.
 - **Taxes.** Taxes are excluded from all market data. Only reservation `total_price` includes them.
 - **Lead time.** Forward market occupancy is on-the-books. Compare at the same lead time, and never against last year's final results.
 - **Aggregation.** Weight when rolling up days: sum of booked nights ÷ sum of calendar nights, not an average of daily percentages.
-- **Currency.** Market and neighborhood data use the market's currency. Listing KPIs use the listing's currency. `GET /listings/kpis` ranks in market currency unless `currency` is passed.
+- **Currency.** Market and neighborhood data use the market's currency. Listing KPIs (rolling, periodic and bulk) are also in the market's currency, or the listing's own when it has no market. Price recommendations, base and minimum prices, custom rates, the price calendar and reservations are in the listing's currency. See "Currency" below before comparing any two of them.
 - **Freshness.** Report `updated_at`.
 - **MCP behavior (seen in testing).** A multi-value `metric[]` sent through the MCP has kept only the last value. Omit it to get all metrics, or call once per metric.
 
+## Currency
+
+A listing can be priced in one currency while its market reports in another (for example, a USD-priced listing in a market that reports in EUR or BRL). Comparing the raw numbers then makes the listing look far below or far above market for no real reason, and the conclusion can flip.
+
+1. **Compare currencies before amounts.** Read `currency` on every response you compare (price calendar rows, neighborhood pricing, market time series, KPIs, reservations). Only compare amounts in the same currency.
+2. **Per-listing KPI labels can be wrong.** In a read-only test (December 2026) on a listing priced in a different currency from its market, `wheelhouse_rmGetListingKpis` labeled its money values with the listing's currency, while `wheelhouse_rmGetBulkListingKpis` labeled the same values with the market's currency. The docs say the two read from the same store, so trust the bulk label (or pass `currency` to the bulk call) until the per-listing label is fixed.
+3. **Get the rate from Wheelhouse.** Call `wheelhouse_rmGetPriceRecommendations` once without `currency` and once with `currency` set to the other currency, then divide the sum of `data` prices over many dates (nightly prices are whole units, so one night is too coarse; the `base_price` ratio is a fallback). Tested read-only in December 2026: `currency` converts both `data` prices and `base_price`. `wheelhouse_rmGetBulkListingKpis` and `wheelhouse_rmGetSegmentAggregatedMetrics` also accept `currency`.
+4. **No rate, no comparison.** If no rate can be derived (for example a `422` because there is no exchange rate for that currency), stop and tell the user the comparison is skipped and why. Never compare across currencies on raw numbers.
+5. **Say what you did.** State both currencies and the rate used in the output.
+
 ## Definitions
 
-- **Neighborhood data:** same-bedroom-count listings in the listing's local cluster, daily by stay date. *Pricing:* p25/p50/p75 plus `listings_count`. *Occupancy:* occupancy, adjusted occupancy, and `expected_bookings` (model forecast) vs. `observed_bookings`.
-- **Market report:** market-wide. `time_series` is daily; `distribution` is monthly histograms with percentiles. Filters: `performance` (low/average/high), `property_type`, and bedroom group. Bedroom groups differ by market, so call `/bedroom_groups` first.
+- **Neighborhood data:** same-bedroom-count listings in the listing's neighborhood, daily by stay date. *Pricing:* p25/p50/p75 plus `listings_count`. *Occupancy:* occupancy, adjusted occupancy, and `expected_bookings` (model forecast) vs. `observed_bookings`. Since 2026-12-15 these listing endpoints (and the `occupancy_neighborhood*` KPIs) describe the neighborhood in the listing's `neighborhood_id`. Neighborhoods are drawn differently from the areas used before, so values changed that day: don't read a jump across 2026-12-15 as a market move.
+- **Neighborhoods (called Sub-Markets in the Wheelhouse app):** every listing carries `neighborhood_id` (`null` when it isn't in one). `wheelhouse_rmGetMarketNeighborhoods(market_id)` returns all of a market's neighborhoods as GeoJSON; each Feature's id and name are in `properties` (`properties.id`, `properties.name`), not on the Feature itself. Names are © OpenStreetMap contributors (ODbL): show that attribution wherever you show names or boundaries. Neighborhood reports answer for one neighborhood with the same parameters and shapes as the market's: `wheelhouse_rmGetNeighborhoodBedroomGroups`, `wheelhouse_rmGetNeighborhoodTimeSeries` (also `basis=stly`) and `wheelhouse_rmGetNeighborhoodDistribution`. A neighborhood has **its own bedroom groups**, so read them rather than reusing the market's. Like market reports, they need at least one Pro listing in the market (otherwise `404` "Market not accessible").
+- **Neighborhood vs. market benchmark:** the neighborhood is closer to the listing and is usually the fairer comparison; the market is larger and steadier. Name which one you used, and fall back to the market when the neighborhood's bedroom group has few listings.
+- **Market report:** market-wide. `time_series` is daily (`basis=stly` gives each stay date as it stood the same time last year; `404` when last year's figures aren't ready yet); `distribution` is monthly histograms with percentiles. Filters: `performance` (low/average/high), `property_type`, and bedroom group. Bedroom groups differ by market, so call `/bedroom_groups` first.
 - **High performers vs. 75th percentile:** `performance=high` is a performance tier. p75 is a price percentile. They are different benchmarks, so name the one you used.
 - **Dynamic Sets:** a user-curated comp set. Set analytics require a paid set.
 
@@ -94,6 +106,7 @@ In this skill, watch especially for:
 
 - A multi-value `metric[]` sent through the MCP that returns only the last metric (seen in testing, see above): `bug`, naming the MCP tool and the values sent. Send it once per session at most.
 - `fee_impact_calendar` values that contradict the listing's fee setting (for example, `source: setting` with a multiplier that doesn't match `total_fee_percentage`): `bug`.
+- A per-listing KPI `currency` that doesn't match `wheelhouse_rmGetBulkListingKpis` for the same listing (see "Currency"): `bug`.
 - One of the "Not yet confirmed" questions above decides the user's result and the docs don't answer it: `confusing_docs`, quoting the question.
 
 ## See also

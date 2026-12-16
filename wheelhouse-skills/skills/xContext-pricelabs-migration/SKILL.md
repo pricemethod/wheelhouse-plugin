@@ -46,11 +46,11 @@ This is the single most important thing to get across before writing anything fo
 | Last Minute Prices | `last_minute_discount` (`time_based`, `days_before`) |
 | Far Out Prices | `far_future_premium` (`time_based`, `days_after`) |
 | Occupancy Based Adjustments | `occupancy_pacing` (Calendar Pacing) — **limitation:** PriceLabs allows grouping multiple *listings* for this adjustment (a multi-listing pool, not just units within one listing); Wheelhouse currently calculates it off a single listing only, with no multi-listing pooling equivalent (same gap as "Portfolio Occupancy Based Adjustment," below) |
-| Demand Factor Sensitivity | `demand_sensitivity_rules` (Model Weights) — a separate field from Occupancy Based Adjustments above, not the same one |
+| Demand Factor Sensitivity | `demand_sensitivity_rules` (Local events, under Pricing Engine) — a separate field from Occupancy Based Adjustments above, not the same one |
 | Custom Seasonal Profile | Season/Event entry (`custom_date_ranges`) + bundle of referencing rules — **or**, more simply, a `seasonal`/`event`-type rule directly on the Seasonality preference (`seasonality_adjustment`), which also ties to Season/Event entries |
 | Minimum Weekend Pricing | `minimum_price_rules_v3`, `day_of_week`-type rule scoped to Sat/Sun (or `day_of_week_values`) |
 | Minimum Far Out Pricing | `minimum_price_rules_v3`, `time_based`/`days_after` |
-| Weekly / Monthly Discounts / Length of Stay Adjustment | `weekly_discount`/`monthly_discount`/`long_term_discounts` — see the "Discount" entry in the shared lexicon for the same-field conflict to watch for. **This whole area is under active rework on the Wheelhouse side and may change in the API docs; it's also channel-dependent on both platforms** — always verify current behavior and per-channel support before promising a specific LOS structure is portable |
+| Weekly / Monthly Discounts / Length of Stay Adjustment | `weekly_discount`/`monthly_discount`/`long_term_discounts` — see the "Discount" entry in the shared lexicon for the same-field conflict to watch for. **This whole area is under active rework on the Wheelhouse side and may change in the API docs; it's also channel-dependent on both platforms** — always verify current behavior and per-channel support before promising a specific LOS structure is portable. On the Wheelhouse side, write a discount with the sign the target listing expects (negative on `complex` listings; see xContext-preferences, "Length-of-stay discount sign"). |
 | Orphan Gaps (min stay) | `minimum_stay_rules_v3`, `gap` type |
 | Adjacent Day Before/After Unavailable | `minimum_stay_rules_v3`, `adjacency`/`one_sided_gap` type |
 | Check-in/Check-out Restrictions | `checkin_checkout.check_in_rules`/`check_out_rules` |

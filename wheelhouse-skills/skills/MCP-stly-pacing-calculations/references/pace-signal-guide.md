@@ -18,10 +18,14 @@ Revenue (Rent) and Revenue (+ Fees) variance are always present in the output as
 
 A metric is "neutral" on its axis when its variance % is within ±2.0% (inclusive).
 
-**Evaluation order:** check for `null` first (either `adr_rent_pct` or `occupancy_adj_pct` missing → `no_stly`), then apply the dead-band.
+**Evaluation order:**
+1. **Nothing booked now, but STLY had bookings** (current Nights Booked = 0 and STLY Nights Booked > 0) → `behind_pace_zero_booked`. Check this first: current ADR is `null` when nothing is booked, so without this step the period would fall through to `no_stly` ("No STLY data"), which is wrong. It is the furthest behind a period can be. Keep every variance that can still be computed (Nights Booked −100%, Occupancy variance in pp and %, Revenue −100%) in the output; only ADR variance is blank.
+2. Then check for `null` (either `adr_rent_pct` or `occupancy_adj_pct` missing → `no_stly`). This now means STLY really had nothing: no prior-year bookings at the cutoff (both sides zero, or a listing too new for STLY).
+3. Then apply the dead-band.
 
 | `adr_rent_pct` | `occupancy_adj_pct` | `pace_signal` |
 |---|---|---|
+| Current nights = 0, STLY nights > 0 | (computed, shown) | `behind_pace_zero_booked` |
 | Either is `null` | — | `no_stly` |
 | Within ±2% | Within ±2% | `neutral` |
 | Within ±2% | Above +2% | `adr_neutral_occ_up` |
@@ -34,7 +38,7 @@ A metric is "neutral" on its axis when its variance % is within ±2.0% (inclusiv
 | Below −2% | Below −2% | `adr_down_occ_down` |
 
 **Icons:**
-🟢 `adr_up_occ_up` · 🔴 `adr_down_occ_down` · 🟡 any mixed signal · ⚪ `neutral` · ❓ `no_stly`
+🟢 `adr_up_occ_up` · 🔴 `adr_down_occ_down` · 🔴 `behind_pace_zero_booked` · 🟡 any mixed signal · ⚪ `neutral` · ❓ `no_stly`
 ⚡ `immediate` · 🔶 `short` · 🔷 `medium` · 🔵 `long` · 🌐 `far`
 
 Only periods with a non-`neutral`, non-`no_stly` signal get an interpretation line in the output — neutral periods are omitted from the interpretation block to keep it focused (they still appear in the table).
@@ -133,8 +137,18 @@ Only periods with a non-`neutral`, non-`no_stly` signal get an interpretation li
 | long | Early pace matching LY — continue monitoring as the window develops. |
 | far | Too early to conclude anything — currently in line with last year. |
 
+**`behind_pace_zero_booked` — nothing booked yet, STLY had bookings**
+
+| Window | Interpretation |
+|---|---|
+| immediate | Urgent — nothing booked with almost no time left, while last year had bookings by now. Check the calendar is open and syncing, then prioritize occupancy: last-minute discount, check min stays and distribution. |
+| short | Well behind — no bookings yet where last year had some. Check availability, min stays and sync first; if those are fine, cut rate toward market and watch pick-up closely. |
+| medium | Behind in the primary booking window with nothing on the books. Check rate vs. LY ADR and the market; look for a setting (min stay, closed dates) blocking bookings. |
+| long | Nothing booked yet vs. some last year — often too early to act, but check rate position and restrictions, and re-check at the next milestone. |
+| far | Early — no bookings yet where last year had a few. Monitor; check the rate plan is reasonable. |
+
 **`no_stly` — insufficient prior-year data**
 
 | Window | Interpretation |
 |---|---|
-| all | No STLY data for this period — pace signal can't be calculated. Review absolute metrics and current asking rates instead. |
+| all | No STLY bookings for this period — pace signal can't be calculated. Review absolute metrics and current asking rates instead. |

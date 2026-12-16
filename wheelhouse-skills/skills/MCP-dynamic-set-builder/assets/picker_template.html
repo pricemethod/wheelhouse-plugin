@@ -55,6 +55,7 @@ COLS.forEach(c => {
 });
 function shown() {
   return R.filter(r => !q || r.title.toLowerCase().includes(q)).sort((a, b) => {
+    if ((a.possibly_own || 0) !== (b.possibly_own || 0)) return (a.possibly_own || 0) - (b.possibly_own || 0);
     const x = a[sortK], y = b[sortK];
     return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir;
   });
@@ -70,7 +71,7 @@ function draw() {
     cb.setAttribute("aria-label", "Select " + r.title);
     cb.onchange = () => { cb.checked ? sel.add(r.id) : sel.delete(r.id); tr.className = cb.checked ? "sel" : ""; count(); };
     const td = document.createElement("td"); td.appendChild(cb); tr.appendChild(td);
-    const tags = (r.pinned ? ' <span class="ds-pill">Known include</span>' : "") + (r.name_match >= 1 ? ' <span class="ds-pill">Name match</span>' : r.name_match > 0 ? ' <span class="ds-pill">Name variation</span>' : "") + (r.also_on ? ' <span class="ds-pill">Also on ' + r.also_on.split(",").map(s => SRC[s] || s).join(", ") + '</span>' : "");
+    const tags = (r.possibly_own ? ' <span class="ds-pill" style="background:#fde8e8;color:#9b1c1c">Possibly yours</span>' : "") + (r.pinned ? ' <span class="ds-pill">Known include</span>' : "") + (r.name_match >= 1 ? ' <span class="ds-pill">Name match</span>' : r.name_match > 0 ? ' <span class="ds-pill">Name variation</span>' : "") + (r.also_on ? ' <span class="ds-pill">Also on ' + r.also_on.split(",").map(s => SRC[s] || s).join(", ") + '</span>' : "");
     cell(tr, '<a href="' + esc(r.url) + '">' + esc(r.title) + '</a>' + tags + '<div style="font-size:11px;color:var(--text-muted)">' + esc(r.type) + " · fwd occ ≥" + r.fwd_occ_band + "% · trailing occ " + r.trail_occ + "% · open " + r.open_share + "%</div>");
     cell(tr, SRC[r.src] || r.src);
     cell(tr, Number(r.dist_mi).toFixed(2), 1);
